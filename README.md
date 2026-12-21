@@ -83,11 +83,14 @@ In a terminal at the `POS` folder:
 
 ```bash
 npm run install:all   # installs root, server and client packages
-npm run db:setup      # creates the tables, then loads the demo shop
+npm run db:setup      # creates the tables, then loads the demo shop and demo bar
 ```
 
 `db:setup` uses `prisma migrate deploy`, which only adds tables. It never resets or drops a
 database.
+
+**Updating to a newer version?** Run `npm run db:setup` again. It applies only the new
+migrations and adds any missing demo business, leaving your data alone.
 
 Then switch the app from demo mode to the real API: open `client/.env` and set
 
@@ -115,6 +118,12 @@ This starts both at once (stop with **Ctrl + C**):
 | Owner | `demo@wbtpos.com` | `demo1234` |
 | Cashier | `cashier@wbtpos.com` | `demo1234` |
 
+The demo owner has two businesses to pick from:
+
+- **Demo Mart** (shop): 14 days of sales history and low-stock alerts.
+- **Demo Lounge** (bar): open tabs and a weekday happy hour (20% off beer, 17:00–19:00), with
+  an open tab for Table 4.
+
 Or click **Get started** to sign up and create your own business.
 
 ---
@@ -126,7 +135,8 @@ Or click **Get started** to sign up and create your own business.
   Right-click a table → **View/Edit Data → All Rows**.
 
 Main tables: `users`, `businesses`, `memberships` (staff and roles), `products`, `categories`,
-`suppliers`, `sales`, `sale_items`, `payments`, `stock_movements`.
+`suppliers`, `sales`, `sale_items`, `payments`, `stock_movements`, `tabs`, `tab_items`,
+`happy_hours`.
 
 ---
 
