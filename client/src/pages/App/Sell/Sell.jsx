@@ -25,9 +25,11 @@ export default function Sell() {
   const categories = useAsync(() => api("/api/categories"), [business.id]);
   const [checkingOut, setCheckingOut] = useState(false);
   const [toTab, setToTab] = useState(false);
+  const [toRoom, setToRoom] = useState(false);
   const [receipt, setReceipt] = useState(null);
   const searchRef = useRef(null);
   const withTabs = hasModule(business, "tabs");
+  const withRooms = hasModule(business, "bookings");
 
   useEffect(() => {
     const onKey = (e) => {
@@ -186,6 +188,11 @@ export default function Sell() {
                 <Icon name="glass" /> Put on a tab
               </button>
             )}
+            {withRooms && (
+              <button className="btn btn-lg" disabled={cart.items.length === 0} onClick={() => setToRoom(true)}>
+                <Icon name="bed" /> Charge to room
+              </button>
+            )}
             <button className="btn btn-accent btn-lg btn-block" disabled={cart.items.length === 0} onClick={openCheckout}>
               Charge {money(total, cur)}
             </button>
@@ -197,6 +204,7 @@ export default function Sell() {
         <CheckoutModal total={total} currency={cur} submit={submitSale} onClose={() => setCheckingOut(false)} onDone={onSold} />
       )}
       {toTab && <PutOnTabModal onClose={() => setToTab(false)} />}
+      {toRoom && <ChargeToRoomModal currency={cur} onClose={() => setToRoom(false)} onDone={() => { setToRoom(false); products.reload(); }} />}
       {receipt && <ReceiptModal sale={receipt} currency={cur} onClose={() => { setReceipt(null); searchRef.current?.focus(); }} />}
     </div>
   );
@@ -284,6 +292,47 @@ function PutOnTabModal({ onClose }) {
             <button key={t.id} className="btn tab-choice" disabled={busy} onClick={() => moveTo(t.id)}>
               <strong>{t.name}</strong>
               <span className="muted small">{t.itemCount} items</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+// Posts the whole cart to a checked-in guest's room bill; they pay at check-out.
+function ChargeToRoomModal({ currency, onClose, onDone }) {
+  const cart = useCartStore();
+  const guests = useAsync(() => api("/api/bookings", { query: { view: "inhouse" } }), []);
+  const [search, setSearch] = useState("");
+  const [busy, setBusy] = useState(false);
+  const q = search.trim().toLowerCase();
+  const list = (guests.data || []).filter((b) => !q || b.guestName.toLowerCase().includes(q) || b.roomName.toLowerCase().includes(q));
+
+  const charge = async (b) => {
+    setBusy(true);
+    const res = await api(`/api/bookings/${b.id}/charges`, {
+      method: "POST",
+      body: { items: cart.items.map((i) => ({ productId: i.productId, qty: i.qty })) },
+    });
+    setBusy(false);
+    if (!res.success) return toast.error(res.message);
+    cart.clearCart();
+    toast.success(`Charged to Room ${b.roomName} (${b.guestName}).`);
+    onDone();
+  };
+
+  return (
+    <Modal title="Charge to a room" size="sm" onClose={onClose}>
+      <div className="stack">
+        <input className="input" placeholder="Search guest or room number" value={search} onChange={(e) => setSearch(e.target.value)} autoFocus />
+        {guests.loading && !guests.data && <div className="spinner" />}
+        {guests.data && list.length === 0 && <p className="muted">{guests.data.length ? "No guest matches." : "No guests are checked in."}</p>}
+        <div className="tab-choices">
+          {list.map((b) => (
+            <button key={b.id} className="btn tab-choice" disabled={busy} onClick={() => charge(b)}>
+              <strong>Room {b.roomName}</strong>
+              <span className="muted small">{b.guestName} · bill {money(b.balance, currency)}</span>
             </button>
           ))}
         </div>
