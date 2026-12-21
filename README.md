@@ -83,7 +83,7 @@ In a terminal at the `POS` folder:
 
 ```bash
 npm run install:all   # installs root, server and client packages
-npm run db:setup      # creates the tables, then loads the demo shop and demo bar
+npm run db:setup      # creates the tables, then loads the demo shop, bar and restaurant
 ```
 
 `db:setup` uses `prisma migrate deploy`, which only adds tables. It never resets or drops a
@@ -118,11 +118,13 @@ This starts both at once (stop with **Ctrl + C**):
 | Owner | `demo@wbtpos.com` | `demo1234` |
 | Cashier | `cashier@wbtpos.com` | `demo1234` |
 
-The demo owner has two businesses to pick from:
+The demo owner has three businesses to pick from:
 
 - **Demo Mart** (shop): 14 days of sales history and low-stock alerts.
 - **Demo Lounge** (bar): open tabs and a weekday happy hour (20% off beer, 17:00–19:00), with
   an open tab for Table 4.
+- **Demo Bistro** (restaurant): tables inside and on the terrace, a kitchen screen, and two orders
+  in progress (T2 has mains cooking, T6 has starters ready to serve).
 
 Or click **Get started** to sign up and create your own business.
 
@@ -136,7 +138,7 @@ Or click **Get started** to sign up and create your own business.
 
 Main tables: `users`, `businesses`, `memberships` (staff and roles), `products`, `categories`,
 `suppliers`, `sales`, `sale_items`, `payments`, `stock_movements`, `tabs`, `tab_items`,
-`happy_hours`.
+`happy_hours`, `dining_tables`, `orders`, `order_items`.
 
 ---
 

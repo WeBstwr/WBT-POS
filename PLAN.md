@@ -22,7 +22,7 @@ pages each in their own folder with a lowercase CSS file, Zustand stores in `sto
 
 1. **Core + Shop** (done)
 2. **Club / Bar** (done): open tabs, happy-hour pricing, stock by bottle/shot (a product's unit)
-3. Restaurant: tables, kitchen orders, bill splitting
+3. **Restaurant** (done): tables, kitchen screen, bill splitting
 4. Hotel: rooms, bookings, check-in/out, charges posted to a room
 
 The data model and module registry support all four types from day one. Any type can be
@@ -72,6 +72,13 @@ as "coming soon".
   createdAt, lastAddedAt
 - **HappyHour**: businessId, name, percentOff, days (int[], Sunday = 0), startTime, endTime
   (`HH:MM`), categoryIds (empty = all products), active
+- **DiningTable** (phase 3): businessId, name, seats, area
+- **Order**: businessId, number (per business, from `Business.orderCounter`), tableId? (empty for
+  takeaway), label (the table's name, kept for history), guests, note, status (`OPEN|CLOSED|VOID`),
+  openedById, closedById?, openedAt, closedAt?; `Sale.orderId` links each payment's sale
+- **OrderItem**: orderId, productId, name, unitPrice (locked when added), qty, paidQty, note (for
+  the kitchen), priceNote, status (`PENDING|COOKING|READY|SERVED`), round, addedById, sentAt,
+  readyAt, servedAt
 
 Every tenant-owned table has `businessId`, and every query filters by it.
 
@@ -92,12 +99,13 @@ Every tenant-owned table has `businessId`, and every query filters by it.
 description, suggested modules and setup steps.
 
 - Core modules (every type): `sales`, `products`, `inventory`, `suppliers`, `staff`, `reports`
-- Type modules: club → `tabs`, `happyHour` (live); restaurant → `tables`, `kitchen`; hotel →
-  `rooms`, `bookings` (coming soon).
+- Type modules: club → `tabs`, `happyHour`; restaurant → `tables`, `kitchen` (needs `tables`),
+  with `happyHour` optional; hotel → `rooms`, `bookings` (coming soon).
 
 Setup wizard, where every step is skippable and editable later in Settings:
-**Business details → Currency & tax → Modules → Categories → First products → Happy hour → Staff → Done.**
-A step tied to a module (Happy hour, Staff) only shows when that module is on.
+**Business details → Currency & tax → Modules → Categories → First products → Tables → Happy hour → Staff → Done.**
+A step tied to a module (Tables, Happy hour, Staff) only shows when that module is on.
+Unfinished steps stay as a checklist on the dashboard.
 
 ## Club / Bar (phase 2)
 
@@ -121,7 +129,34 @@ The server always decides the price: the register shows `effectivePrice` from
 - Every change to a tab runs in a transaction that locks the tab's row, so two tills can't
   close the same tab twice, and stock decrements are conditional so parallel adds never oversell.
 - The register's **Put on a tab** moves the cart onto a new or open tab.
-Unfinished steps stay as a checklist on the dashboard.
+
+## Restaurant (phase 3)
+
+**Tables.** Owners and managers add tables with seats and an area ("Add T1–T8" in one go). The
+floor plan shows each table free, busy, or with dishes ready, and refreshes itself. Takeaway
+orders have no table.
+
+**Orders.** Tap a free table to seat guests, then tap dishes.
+- New items wait as **not sent**: anyone can change the quantity or add a note for the kitchen.
+- **Send to kitchen** sends them as one round (one kitchen ticket) and takes them out of stock.
+  Without the kitchen module the button reads **Confirm order** and items are served at once.
+- Once sent, an item's note is fixed. Only an owner or manager can remove it (stock goes back),
+  and never below what's already paid.
+- An order can move to another free table, and change guests or note.
+- **Void** (owner or manager) works only before any payment and returns sent items to stock.
+
+**Kitchen screen.** Tickets oldest first, each with its age (amber after 15 minutes, red after
+25). Tap a dish when it's done, or **All ready**; finished tickets move to **Ready to serve**
+until the waiter or the kitchen marks them served. The waiter also sees ready dishes on the
+order and on the floor plan.
+
+**Paying.** Each payment is its own sale and receipt, linked to the order:
+- **Whole bill**: everything not yet paid (all items must have been sent).
+- **By item**: pick what one guest is paying for.
+- **Split evenly**: one sale with a payment row per guest, each by any method.
+The order closes by itself once every item is paid. Every change runs in a transaction that
+locks the order's row, so two tills can't take the same payment twice; seating guests locks the
+table's row, so two waiters can't open the same table.
 
 ## Smart low-stock recommendations
 
@@ -149,9 +184,12 @@ For every tracked product:
 | sales | `GET` (filters), `GET /:id`, `POST` (checkout), `POST /:id/refund` |
 | staff | `GET`, `POST`, `PATCH /:id`, `DELETE /:id` |
 | reports | `GET /summary?from&to` (totals, by payment method, by day, top products, by cashier) |
-| dashboard | `GET /` (today's stats, recent sales, recommendations, setup checklist, open tabs, running happy hours) |
+| dashboard | `GET /` (today's stats, recent sales, recommendations, setup checklist, open tabs, open orders, running happy hours) |
 | tabs | `GET ?status=OPEN\|CLOSED\|VOID`, `POST`, `GET /:id`, `POST /:id/items`, `PATCH /:id/items/:itemId`, `POST /:id/close`, `POST /:id/void` |
 | happy-hours | `GET`, `POST`, `PATCH /:id`, `DELETE /:id` (owner and manager change them) |
+| tables | `GET` (with each table's open order), `POST`, `PATCH /:id`, `DELETE /:id` (owner and manager change them) |
+| orders | `GET ?status=`, `POST`, `GET /:id`, `PATCH /:id` (guests, note, move), `POST /:id/items`, `PATCH /:id/items/:itemId`, `POST /:id/send`, `POST /:id/status`, `POST /:id/pay`, `POST /:id/void` |
+| kitchen | `GET /` (tickets: one per order and round) |
 
 ## Screens
 
@@ -170,6 +208,9 @@ For every tracked product:
   - `/app/suppliers`, `/app/staff`, `/app/reports`, `/app/settings`
   - `/app/tabs`, `/app/tabs/:id`: open, closed and voided tabs; one tab with the drink picker
   - `/app/happy-hour`: happy-hour rules
+  - `/app/tables`: floor plan, takeaway orders, paid and voided orders, table editing
+  - `/app/orders/:id`: one order with the dish picker, rounds, payment and split bill
+  - `/app/kitchen`: kitchen display
 
 ## Folder layout
 
