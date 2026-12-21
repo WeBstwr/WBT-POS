@@ -1,17 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import Icon from "../../../components/Icon/Icon.jsx";
 import Modal from "../../../components/Modal/Modal.jsx";
 import Receipt from "../../../components/Receipt/Receipt.jsx";
+import ProductPicker, { HappyHourBanner } from "../../../components/ProductPicker/ProductPicker.jsx";
+import CheckoutModal from "../../../components/Checkout/CheckoutModal.jsx";
 import useBusinessStore from "../../../store/businessStore.js";
 import useCartStore from "../../../store/cartStore.js";
 import { api } from "../../../utils/api.js";
 import { useAsync } from "../../../utils/useAsync.js";
 import { money } from "../../../utils/format.js";
 import { toast } from "../../../store/toastStore.js";
-import { PAYMENT_METHODS } from "../../../config/businessTypes.js";
+import { hasModule } from "../../../config/businessTypes.js";
 import "./sell.css";
 
 const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+const PRICE_REFRESH_MS = 60000;
 
 export default function Sell() {
   const business = useBusinessStore((s) => s.business);
@@ -19,11 +23,11 @@ export default function Sell() {
   const cart = useCartStore();
   const products = useAsync(() => api("/api/products"), [business.id]);
   const categories = useAsync(() => api("/api/categories"), [business.id]);
-  const [search, setSearch] = useState("");
-  const [categoryId, setCategoryId] = useState("");
   const [checkingOut, setCheckingOut] = useState(false);
+  const [toTab, setToTab] = useState(false);
   const [receipt, setReceipt] = useState(null);
   const searchRef = useRef(null);
+  const withTabs = hasModule(business, "tabs");
 
   useEffect(() => {
     const onKey = (e) => {
@@ -33,17 +37,18 @@ export default function Sell() {
       }
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    // happy hours start and end: keep prices current
+    const timer = setInterval(products.reload, PRICE_REFRESH_MS);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const list = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return (products.data || []).filter(
-      (p) =>
-        (!categoryId || p.categoryId === categoryId) &&
-        (!q || p.name.toLowerCase().includes(q) || p.barcode === q || (p.sku || "").toLowerCase() === q),
-    );
-  }, [products.data, search, categoryId]);
+  // Prices always come from the latest product list, so happy hour applies as it starts or ends.
+  const live = (item) => products.data?.find((p) => p.id === item.productId);
+  const priceOf = (item) => live(item)?.effectivePrice ?? item.price;
 
   const add = (p) => {
     const inCart = cart.items.find((i) => i.productId === p.id)?.qty || 0;
@@ -56,8 +61,7 @@ export default function Sell() {
 
   const changeQty = (item, qty) => {
     if (item.trackStock) {
-      const p = products.data?.find((x) => x.id === item.productId);
-      const stock = p ? p.stockQty : item.stockQty;
+      const stock = live(item)?.stockQty ?? item.stockQty;
       if (qty > stock) {
         toast.error(`Only ${stock} ${item.unit} of ${item.name} in stock.`);
         qty = stock;
@@ -66,28 +70,30 @@ export default function Sell() {
     cart.setQty(item.productId, qty);
   };
 
-  const onSearchKey = (e) => {
-    if (e.key !== "Enter") return;
-    e.preventDefault();
-    const q = search.trim().toLowerCase();
-    if (!q) return;
-    const exact = (products.data || []).find((p) => p.barcode === q || (p.sku || "").toLowerCase() === q);
-    const hit = exact || (list.length === 1 ? list[0] : null);
-    if (hit) {
-      add(hit);
-      setSearch("");
-    } else {
-      toast.info(list.length ? "Several matches: tap the one you want." : "No product matches that.");
-    }
-  };
-
-  const subtotal = round2(cart.items.reduce((a, i) => a + i.price * i.qty, 0));
+  const subtotal = round2(cart.items.reduce((a, i) => a + priceOf(i) * i.qty, 0));
   const discount = Math.min(round2(Number(cart.discount) || 0), subtotal);
   const tax = round2(((subtotal - discount) * (business.taxRate || 0)) / 100);
   const total = round2(subtotal - discount + tax);
   const itemCount = cart.items.reduce((a, i) => a + i.qty, 0);
 
+  const openCheckout = async () => {
+    await products.reload(); // make sure prices are current before taking money
+    setCheckingOut(true);
+  };
+
+  const submitSale = (payments) =>
+    api("/api/sales", {
+      method: "POST",
+      body: {
+        items: cart.items.map((i) => ({ productId: i.productId, qty: i.qty })),
+        discount,
+        customerName: cart.customerName,
+        payments,
+      },
+    });
+
   const onSold = (sale) => {
+    toast.success(`Receipt #${sale.receiptNo} saved.`);
     cart.clearCart();
     setCheckingOut(false);
     setReceipt(sale);
@@ -96,56 +102,17 @@ export default function Sell() {
 
   return (
     <div className="register">
-      <section className="register-products">
-        <div className="register-search">
-          <Icon name="search" />
-          <input
-            ref={searchRef}
-            className="input"
-            placeholder="Search by name, or scan a barcode and press Enter (F2)"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            onKeyDown={onSearchKey}
-            autoFocus
-          />
-        </div>
-        <div className="register-cats">
-          <button className={`chip ${!categoryId ? "active" : ""}`} onClick={() => setCategoryId("")}>All</button>
-          {(categories.data || []).map((c) => (
-            <button key={c.id} className={`chip ${categoryId === c.id ? "active" : ""}`} onClick={() => setCategoryId(c.id)}>
-              {c.name}
-            </button>
-          ))}
-        </div>
-
-        {products.loading && !products.data ? (
-          <div className="loading-block"><div className="spinner" /></div>
-        ) : list.length === 0 ? (
-          <div className="card empty">
-            <Icon name="box" />
-            <h3>{products.data?.length ? "No matches" : "No products yet"}</h3>
-            <p>{products.data?.length ? "Try another search or category." : "Add products under Products to start selling."}</p>
-          </div>
-        ) : (
-          <div className="product-grid">
-            {list.map((p) => {
-              const out = p.trackStock && p.stockQty <= 0;
-              const low = p.trackStock && !out && p.stockQty <= p.reorderLevel;
-              return (
-                <button key={p.id} className={`product-tile ${out ? "out" : ""}`} onClick={() => add(p)} disabled={out}>
-                  <span className="pt-name">{p.name}</span>
-                  <span className="pt-price">{money(p.price, cur)}</span>
-                  {p.trackStock && (
-                    <span className={`pt-stock ${out ? "danger-text" : low ? "warn" : ""}`}>
-                      {out ? "Out of stock" : `${p.stockQty} ${p.unit}`}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </section>
+      <div className="register-left">
+        <HappyHourBanner products={products.data} />
+        <ProductPicker
+          ref={searchRef}
+          products={products.data}
+          categories={categories.data}
+          loading={products.loading}
+          currency={cur}
+          onPick={add}
+        />
+      </div>
 
       <aside className="register-cart card">
         <div className="cart-head">
@@ -164,31 +131,38 @@ export default function Sell() {
               <p>Tap a product or scan a barcode to add it.</p>
             </div>
           ) : (
-            cart.items.map((i) => (
-              <div className="cart-line" key={i.productId}>
-                <div className="cl-info">
-                  <strong>{i.name}</strong>
-                  <span className="muted small">{money(i.price, cur)} each</span>
+            cart.items.map((i) => {
+              const price = priceOf(i);
+              const deal = live(i)?.happyHour;
+              return (
+                <div className="cart-line" key={i.productId}>
+                  <div className="cl-info">
+                    <strong>{i.name}</strong>
+                    <span className="muted small">
+                      {money(price, cur)} each
+                      {deal && <span className="badge badge-warning" style={{ marginLeft: "0.6rem" }}>−{deal.percentOff}%</span>}
+                    </span>
+                  </div>
+                  <div className="qty">
+                    <button className="btn btn-icon btn-sm" onClick={() => changeQty(i, i.qty - 1)} aria-label={`Less ${i.name}`}>
+                      <Icon name="minus" />
+                    </button>
+                    <input
+                      className="input"
+                      type="number"
+                      min="0"
+                      value={i.qty}
+                      onChange={(e) => changeQty(i, Math.max(0, Math.floor(Number(e.target.value) || 0)))}
+                      aria-label={`Quantity of ${i.name}`}
+                    />
+                    <button className="btn btn-icon btn-sm" onClick={() => changeQty(i, i.qty + 1)} aria-label={`More ${i.name}`}>
+                      <Icon name="plus" />
+                    </button>
+                  </div>
+                  <span className="cl-total num">{money(price * i.qty, cur)}</span>
                 </div>
-                <div className="qty">
-                  <button className="btn btn-icon btn-sm" onClick={() => changeQty(i, i.qty - 1)} aria-label={`Less ${i.name}`}>
-                    <Icon name="minus" />
-                  </button>
-                  <input
-                    className="input"
-                    type="number"
-                    min="0"
-                    value={i.qty}
-                    onChange={(e) => changeQty(i, Math.max(0, Math.floor(Number(e.target.value) || 0)))}
-                    aria-label={`Quantity of ${i.name}`}
-                  />
-                  <button className="btn btn-icon btn-sm" onClick={() => changeQty(i, i.qty + 1)} aria-label={`More ${i.name}`}>
-                    <Icon name="plus" />
-                  </button>
-                </div>
-                <span className="cl-total num">{money(i.price * i.qty, cur)}</span>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
 
@@ -202,185 +176,117 @@ export default function Sell() {
             />
             <div className="discount">
               <label htmlFor="disc" className="small muted">Discount</label>
-              <input
-                id="disc"
-                className="input"
-                type="number"
-                min="0"
-                step="0.01"
-                value={cart.discount || ""}
-                placeholder="0"
-                onChange={(e) => cart.setDiscount(e.target.value)}
-              />
+              <input id="disc" className="input" type="number" min="0" step="0.01" value={cart.discount || ""} placeholder="0" onChange={(e) => cart.setDiscount(e.target.value)} />
             </div>
           </div>
-          <div className="totals">
-            <div><span>Subtotal · {itemCount} item{itemCount === 1 ? "" : "s"}</span><span className="num">{money(subtotal, cur)}</span></div>
-            {discount > 0 && <div><span>Discount</span><span className="num">− {money(discount, cur)}</span></div>}
-            {tax > 0 && <div><span>Tax ({business.taxRate}%)</span><span className="num">{money(tax, cur)}</span></div>}
-            <div className="grand"><span>Total</span><span className="num">{money(total, cur)}</span></div>
+          <Totals subtotal={subtotal} discount={discount} tax={tax} total={total} itemCount={itemCount} taxRate={business.taxRate} currency={cur} />
+          <div className="cart-actions">
+            {withTabs && (
+              <button className="btn btn-lg" disabled={cart.items.length === 0} onClick={() => setToTab(true)}>
+                <Icon name="glass" /> Put on a tab
+              </button>
+            )}
+            <button className="btn btn-accent btn-lg btn-block" disabled={cart.items.length === 0} onClick={openCheckout}>
+              Charge {money(total, cur)}
+            </button>
           </div>
-          <button
-            className="btn btn-accent btn-lg btn-block"
-            disabled={cart.items.length === 0}
-            onClick={() => setCheckingOut(true)}
-          >
-            Charge {money(total, cur)}
-          </button>
         </div>
       </aside>
 
       {checkingOut && (
-        <CheckoutModal
-          total={total}
-          currency={cur}
-          onClose={() => setCheckingOut(false)}
-          onSold={onSold}
-          payload={{
-            items: cart.items.map((i) => ({ productId: i.productId, qty: i.qty })),
-            discount,
-            customerName: cart.customerName,
-          }}
-        />
+        <CheckoutModal total={total} currency={cur} submit={submitSale} onClose={() => setCheckingOut(false)} onDone={onSold} />
       )}
-
-      {receipt && (
-        <Modal
-          title="Sale complete"
-          size="sm"
-          onClose={() => setReceipt(null)}
-          footer={
-            <>
-              <button className="btn" onClick={() => window.print()}><Icon name="print" /> Print</button>
-              <button className="btn btn-primary" onClick={() => { setReceipt(null); searchRef.current?.focus(); }} autoFocus>
-                New sale
-              </button>
-            </>
-          }
-        >
-          {receipt.change > 0 && (
-            <div className="change-banner no-print">
-              Give change: <strong className="num">{money(receipt.change, cur)}</strong>
-            </div>
-          )}
-          <Receipt sale={receipt} />
-        </Modal>
-      )}
+      {toTab && <PutOnTabModal onClose={() => setToTab(false)} />}
+      {receipt && <ReceiptModal sale={receipt} currency={cur} onClose={() => { setReceipt(null); searchRef.current?.focus(); }} />}
     </div>
   );
 }
 
-function CheckoutModal({ total, currency, payload, onClose, onSold }) {
-  const [payments, setPayments] = useState([{ method: "CASH", amount: total.toFixed(2), reference: "" }]);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+export function Totals({ subtotal, discount, tax, total, itemCount, taxRate, currency }) {
+  return (
+    <div className="totals">
+      <div><span>Subtotal · {itemCount} item{itemCount === 1 ? "" : "s"}</span><span className="num">{money(subtotal, currency)}</span></div>
+      {discount > 0 && <div><span>Discount</span><span className="num">− {money(discount, currency)}</span></div>}
+      {tax > 0 && <div><span>Tax ({taxRate}%)</span><span className="num">{money(tax, currency)}</span></div>}
+      <div className="grand"><span>Total</span><span className="num">{money(total, currency)}</span></div>
+    </div>
+  );
+}
 
-  const paid = round2(payments.reduce((a, p) => a + (Number(p.amount) || 0), 0));
-  const remaining = round2(total - paid);
-  const cashPaid = payments.filter((p) => p.method === "CASH").reduce((a, p) => a + (Number(p.amount) || 0), 0);
-  const change = remaining < 0 ? -remaining : 0;
-  const changeOk = change === 0 || change <= cashPaid;
-  const canComplete = remaining <= 0 && changeOk && !busy;
-
-  const update = (i, patch) => setPayments((ps) => ps.map((p, j) => (j === i ? { ...p, ...patch } : p)));
-  const addSplit = () => {
-    const used = payments.map((p) => p.method);
-    const method = ["MPESA", "CARD", "CASH"].find((m) => !used.includes(m)) || "CASH";
-    setPayments((ps) => [...ps, { method, amount: remaining > 0 ? remaining.toFixed(2) : "", reference: "" }]);
-  };
-
-  const quick = [...new Set([total, ...[50, 100, 500, 1000].map((s) => Math.ceil(total / s) * s)])]
-    .filter((v) => v >= total)
-    .slice(0, 4);
-
-  const complete = async () => {
-    setError("");
-    setBusy(true);
-    const res = await api("/api/sales", {
-      method: "POST",
-      body: { ...payload, payments: payments.map((p) => ({ ...p, amount: Number(p.amount) || 0 })) },
-    });
-    setBusy(false);
-    if (!res.success) return setError(res.message);
-    toast.success(`Receipt #${res.data.receiptNo} saved.`);
-    onSold(res.data);
-  };
-
+export function ReceiptModal({ sale, currency, onClose }) {
   return (
     <Modal
-      title="Take payment"
+      title="Sale complete"
+      size="sm"
       onClose={onClose}
       footer={
         <>
-          <button className="btn" onClick={onClose}>Back to cart</button>
-          <button className="btn btn-primary btn-lg" onClick={complete} disabled={!canComplete}>
-            {busy ? "Saving..." : "Complete sale"}
-          </button>
+          <button className="btn" onClick={() => window.print()}><Icon name="print" /> Print</button>
+          <button className="btn btn-primary" onClick={onClose} autoFocus>New sale</button>
         </>
       }
     >
-      <div className="checkout">
-        <div className="due">
-          <span>Total due</span>
-          <strong className="num">{money(total, currency)}</strong>
+      {sale.change > 0 && (
+        <div className="change-banner no-print">
+          Give change: <strong className="num">{money(sale.change, currency)}</strong>
         </div>
+      )}
+      <Receipt sale={sale} />
+    </Modal>
+  );
+}
 
-        {payments.map((p, i) => (
-          <div className="pay-row" key={i}>
-            <div className="pay-methods" role="radiogroup" aria-label="Payment method">
-              {Object.entries(PAYMENT_METHODS).map(([k, label]) => (
-                <button
-                  key={k}
-                  type="button"
-                  role="radio"
-                  aria-checked={p.method === k}
-                  className={`chip ${p.method === k ? "active" : ""}`}
-                  onClick={() => update(i, { method: k })}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <div className="pay-inputs">
-              <div className="field">
-                <label>Amount</label>
-                <input className="input" type="number" min="0" step="0.01" value={p.amount} onChange={(e) => update(i, { amount: e.target.value })} />
-              </div>
-              {p.method !== "CASH" && (
-                <div className="field">
-                  <label>{p.method === "MPESA" ? "M-Pesa code" : "Card ref / last 4"}</label>
-                  <input className="input" value={p.reference} onChange={(e) => update(i, { reference: e.target.value.toUpperCase() })} placeholder={p.method === "MPESA" ? "e.g. QK7ABC12XY" : "Optional"} />
-                </div>
-              )}
-              {payments.length > 1 && (
-                <button className="btn btn-ghost btn-icon" onClick={() => setPayments((ps) => ps.filter((_, j) => j !== i))} aria-label="Remove payment">
-                  <Icon name="x" />
-                </button>
-              )}
-            </div>
-            {p.method === "CASH" && payments.length === 1 && (
-              <div className="row wrap">
-                {quick.map((v) => (
-                  <button key={v} type="button" className="btn btn-sm" onClick={() => update(i, { amount: v.toFixed(2) })}>
-                    {v === total ? "Exact" : money(v, currency)}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        ))}
+// Moves the cart onto an open tab (or a new one).
+function PutOnTabModal({ onClose }) {
+  const navigate = useNavigate();
+  const cart = useCartStore();
+  const tabs = useAsync(() => api("/api/tabs"), []);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
 
-        <button type="button" className="btn btn-ghost btn-sm" onClick={addSplit} disabled={payments.length >= 3}>
-          <Icon name="plus" /> Split payment
-        </button>
+  const moveTo = async (tabId) => {
+    setBusy(true);
+    let id = tabId;
+    if (!id) {
+      const res = await api("/api/tabs", { method: "POST", body: { name } });
+      if (!res.success) {
+        setBusy(false);
+        return toast.error(res.message);
+      }
+      id = res.data.id;
+    }
+    for (const i of [...cart.items]) {
+      const res = await api(`/api/tabs/${id}/items`, { method: "POST", body: { productId: i.productId, qty: i.qty } });
+      if (!res.success) {
+        setBusy(false);
+        toast.error(res.message);
+        navigate(`/app/tabs/${id}`);
+        return;
+      }
+      cart.removeItem(i.productId);
+    }
+    cart.clearCart();
+    toast.success("Added to the tab.");
+    navigate(`/app/tabs/${id}`);
+  };
 
-        <div className={`balance ${remaining > 0 ? "short" : change > 0 ? "change" : "even"}`}>
-          {remaining > 0 && <>Still to pay: <strong className="num">{money(remaining, currency)}</strong></>}
-          {remaining <= 0 && change > 0 && changeOk && <>Change to give: <strong className="num">{money(change, currency)}</strong></>}
-          {remaining <= 0 && change > 0 && !changeOk && <>Only cash can be more than the total. Reduce the M-Pesa or card amount.</>}
-          {remaining === 0 && <>Paid in full</>}
+  return (
+    <Modal title="Put on a tab" size="sm" onClose={onClose}>
+      <div className="stack">
+        <form className="row" onSubmit={(e) => { e.preventDefault(); if (name.trim()) moveTo(null); }}>
+          <input className="input" placeholder="New tab: table or customer name" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+          <button className="btn btn-primary" disabled={busy || !name.trim()}>Open</button>
+        </form>
+        {tabs.loading && !tabs.data && <div className="spinner" />}
+        {tabs.data?.length > 0 && <p className="label">Or add to an open tab</p>}
+        <div className="tab-choices">
+          {(tabs.data || []).map((t) => (
+            <button key={t.id} className="btn tab-choice" disabled={busy} onClick={() => moveTo(t.id)}>
+              <strong>{t.name}</strong>
+              <span className="muted small">{t.itemCount} items</span>
+            </button>
+          ))}
         </div>
-        {error && <div className="form-error">{error}</div>}
       </div>
     </Modal>
   );
