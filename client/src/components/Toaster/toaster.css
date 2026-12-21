@@ -10,6 +10,8 @@
   gap: 0.8rem;
   width: max-content;
   max-width: min(48rem, calc(100vw - 3.2rem));
+  /* toasts sit over the page header: let taps go through to the buttons underneath */
+  pointer-events: none;
 }
 .toast {
   display: flex;
@@ -22,7 +24,6 @@
   font-weight: 600;
   font-size: 1.4rem;
   box-shadow: var(--shadow-lg);
-  cursor: pointer;
   animation: drop 0.2s ease-out;
 }
 .toast svg { width: 2rem; height: 2rem; flex-shrink: 0; }
