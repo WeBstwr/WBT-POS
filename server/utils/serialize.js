@@ -1,3 +1,5 @@
+import { priceFor } from "./pricing.js";
+
 // Prisma returns Decimal objects for money; the API speaks plain numbers.
 const n = (v) => (v === null || v === undefined ? v : Number(v));
 
@@ -19,7 +21,13 @@ export const publicBusiness = (b) => ({
   createdAt: b.createdAt,
 });
 
-export const product = (p) => ({
+// rules: switched-on happy hours (see loadRules) so the register shows the price right now.
+export const product = (p, rules = []) => {
+  const { price: effectivePrice, happyHour } = priceFor(p, rules);
+  return { ...productBase(p), effectivePrice, happyHour };
+};
+
+const productBase = (p) => ({
   id: p.id,
   businessId: p.businessId,
   categoryId: p.categoryId,

@@ -6,8 +6,8 @@ export const MODULES = {
   suppliers: {},
   staff: {},
   reports: {},
-  tabs: { comingSoon: true },
-  happyHour: { comingSoon: true },
+  tabs: {},
+  happyHour: {},
   tables: { comingSoon: true },
   kitchen: { comingSoon: true },
   rooms: { comingSoon: true },
@@ -18,7 +18,7 @@ const CORE = ["sales", "products", "inventory", "suppliers", "staff", "reports"]
 
 export const BUSINESS_TYPES = {
   SHOP: { modules: [...CORE] },
-  CLUB: { modules: [...CORE] },
+  CLUB: { modules: [...CORE, "tabs", "happyHour"] },
   RESTAURANT: { modules: [...CORE] },
   HOTEL: { modules: [...CORE] },
 };

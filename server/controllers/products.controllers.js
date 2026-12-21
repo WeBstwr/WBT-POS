@@ -1,6 +1,7 @@
 import prisma from "../utils/prisma.js";
 import { handle, httpError, num, ok, round2, str } from "../utils/http.js";
 import { product as serialize } from "../utils/serialize.js";
+import { loadRules } from "../utils/pricing.js";
 
 const INCLUDE = { category: { select: { name: true } } };
 
@@ -47,8 +48,11 @@ export const list = handle(async (req, res) => {
       { barcode: search },
     ];
   }
-  const list = await prisma.product.findMany({ where, include: INCLUDE, orderBy: { name: "asc" } });
-  ok(res, list.map(serialize));
+  const [list, rules] = await Promise.all([
+    prisma.product.findMany({ where, include: INCLUDE, orderBy: { name: "asc" } }),
+    loadRules(prisma, req.business),
+  ]);
+  ok(res, list.map((p) => serialize(p, rules)));
 });
 
 export const create = handle(async (req, res) => {

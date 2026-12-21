@@ -1,8 +1,8 @@
 import prisma from "../utils/prisma.js";
-import { handle, httpError, num, ok, parseDay, round2, str } from "../utils/http.js";
+import { handle, httpError, num, ok, parseDay, str } from "../utils/http.js";
 import { SALE_INCLUDE, saleDetail, saleSummary } from "../utils/serialize.js";
-
-const METHODS = ["CASH", "MPESA", "CARD"];
+import { loadRules, priceFor } from "../utils/pricing.js";
+import { insertSale, settle, totals } from "../utils/sales.js";
 
 class StockError extends Error {}
 
@@ -42,33 +42,21 @@ export const checkout = handle(async (req, res) => {
     const qty = Math.floor(num(i.qty));
     wanted.set(str(i.productId), (wanted.get(str(i.productId)) || 0) + qty);
   });
-  const products = await prisma.product.findMany({
-    where: { id: { in: [...wanted.keys()] }, businessId: business.id, active: true },
-  });
+  const [products, rules] = await Promise.all([
+    prisma.product.findMany({ where: { id: { in: [...wanted.keys()] }, businessId: business.id, active: true } }),
+    loadRules(prisma, business),
+  ]);
   const lines = [...wanted.entries()].map(([id, qty]) => {
     const p = products.find((x) => x.id === id);
     if (!p) throw httpError(400, "A product in the cart no longer exists.");
     if (qty <= 0) throw httpError(400, `Quantity for ${p.name} must be at least 1.`);
     if (p.trackStock && qty > p.stockQty) throw httpError(400, `Only ${p.stockQty} ${p.unit} of ${p.name} left in stock.`);
-    return { p, qty, price: Number(p.price), cost: Number(p.cost) };
+    // the price is decided here, by the server, at the moment of sale (happy hour included)
+    return { p, productId: p.id, name: p.name, qty, unitPrice: priceFor(p, rules).price, unitCost: Number(p.cost) };
   });
 
-  const subtotal = round2(lines.reduce((a, l) => a + l.price * l.qty, 0));
-  const disc = round2(num(discount));
-  if (disc < 0 || disc > subtotal) throw httpError(400, "Discount can't be more than the subtotal.");
-  const tax = round2(((subtotal - disc) * Number(business.taxRate)) / 100);
-  const total = round2(subtotal - disc + tax);
-
-  const pays = (Array.isArray(payments) ? payments : [])
-    .map((p) => ({ method: p.method, amount: round2(num(p.amount)), reference: str(p.reference) }))
-    .filter((p) => p.amount > 0);
-  if (pays.length === 0) throw httpError(400, "Add a payment.");
-  if (pays.some((p) => !METHODS.includes(p.method))) throw httpError(400, "Unknown payment method.");
-  const paid = round2(pays.reduce((a, p) => a + p.amount, 0));
-  if (paid < total) throw httpError(400, "Payments don't cover the total.");
-  const change = round2(paid - total);
-  const cashPaid = pays.filter((p) => p.method === "CASH").reduce((a, p) => a + p.amount, 0);
-  if (change > 0 && change > cashPaid) throw httpError(400, "Only cash payments can be more than the total.");
+  const sums = totals(business, lines, discount);
+  const payment = settle(sums.total, payments);
 
   try {
     const sale = await prisma.$transaction(async (tx) => {
@@ -81,37 +69,7 @@ export const checkout = handle(async (req, res) => {
         });
         if (r.count === 0) throw new StockError(`${l.p.name} just ran out of stock. Refresh and try again.`);
       }
-      const { receiptCounter } = await tx.business.update({
-        where: { id: business.id },
-        data: { receiptCounter: { increment: 1 } },
-        select: { receiptCounter: true },
-      });
-      const created = await tx.sale.create({
-        data: {
-          businessId: business.id,
-          receiptNo: receiptCounter,
-          cashierId: req.user.id,
-          subtotal,
-          discount: disc,
-          tax,
-          total,
-          amountPaid: paid,
-          change,
-          customerName: str(customerName),
-          items: {
-            create: lines.map((l) => ({
-              productId: l.p.id,
-              name: l.p.name,
-              unitPrice: l.price,
-              unitCost: l.cost,
-              qty: l.qty,
-              lineTotal: round2(l.price * l.qty),
-            })),
-          },
-          payments: { create: pays },
-        },
-        include: SALE_INCLUDE,
-      });
+      const created = await insertSale(tx, { business, userId: req.user.id, lines, sums, payment, customerName });
       const tracked = lines.filter((l) => l.p.trackStock);
       if (tracked.length) {
         await tx.stockMovement.createMany({
@@ -121,7 +79,7 @@ export const checkout = handle(async (req, res) => {
             userId: req.user.id,
             type: "SALE",
             qty: -l.qty,
-            note: `Receipt #${receiptCounter}`,
+            note: `Receipt #${created.receiptNo}`,
           })),
         });
       }
