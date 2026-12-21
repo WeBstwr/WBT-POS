@@ -4,6 +4,7 @@ import { SALE_INCLUDE, saleSummary } from "../utils/serialize.js";
 import { buildRecommendations } from "../utils/recommendations.js";
 import { isRuleActive, loadRules } from "../utils/pricing.js";
 import { openOrdersStats } from "./orders.controllers.js";
+import { hotelStats } from "./rooms.controllers.js";
 
 async function openTabs(business) {
   if (!business.modules.includes("tabs")) return null;
@@ -66,6 +67,7 @@ export const overview = handle(async (req, res) => {
     productCount,
     openTabs: await openTabs(business),
     openOrders: await openOrdersStats(business),
+    hotel: await hotelStats(business),
     happyHourNow: rules
       .filter((r) => isRuleActive(r))
       .map((r) => ({ name: r.name, percentOff: r.percentOff, startTime: r.startTime, endTime: r.endTime })),

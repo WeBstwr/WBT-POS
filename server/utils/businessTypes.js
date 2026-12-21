@@ -10,8 +10,8 @@ export const MODULES = {
   happyHour: {},
   tables: {},
   kitchen: { requires: "tables" },
-  rooms: { comingSoon: true },
-  bookings: { comingSoon: true },
+  rooms: {},
+  bookings: { requires: "rooms" },
 };
 
 const CORE = ["sales", "products", "inventory", "suppliers", "staff", "reports"];
@@ -20,12 +20,12 @@ export const BUSINESS_TYPES = {
   SHOP: { modules: [...CORE] },
   CLUB: { modules: [...CORE, "tabs", "happyHour"] },
   RESTAURANT: { modules: [...CORE, "tables", "kitchen"] },
-  HOTEL: { modules: [...CORE] },
+  HOTEL: { modules: [...CORE, "rooms", "bookings"] },
 };
 
 export const REQUIRED_MODULES = Object.keys(MODULES).filter((k) => MODULES[k].required);
 
-// Drops unknown and coming-soon modules, and any whose required module isn't on (kitchen needs tables).
+// Drops unknown and coming-soon modules, and any whose required module isn't on (kitchen needs tables, bookings need rooms).
 export function cleanModules(list) {
   const given = Array.isArray(list) ? list : [];
   const allowed = given.filter(

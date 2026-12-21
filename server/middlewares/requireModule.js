@@ -9,6 +9,8 @@ const LABELS = {
   happyHour: "Happy hour",
   tables: "Tables & orders",
   kitchen: "Kitchen screen",
+  rooms: "Rooms",
+  bookings: "Bookings & guests",
 };
 
 // Blocks a route when its module is switched off for the current business.

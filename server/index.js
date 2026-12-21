@@ -17,6 +17,8 @@ import happyHoursRouter from "./routes/happyHours.routes.js";
 import tablesRouter from "./routes/tables.routes.js";
 import ordersRouter from "./routes/orders.routes.js";
 import kitchenRouter from "./routes/kitchen.routes.js";
+import roomsRouter from "./routes/rooms.routes.js";
+import bookingsRouter from "./routes/bookings.routes.js";
 import errorHandler from "./middlewares/errorHandler.js";
 
 config();
@@ -54,6 +56,8 @@ app.use("/api/happy-hours", happyHoursRouter);
 app.use("/api/tables", tablesRouter);
 app.use("/api/orders", ordersRouter);
 app.use("/api/kitchen", kitchenRouter);
+app.use("/api/rooms", roomsRouter);
+app.use("/api/bookings", bookingsRouter);
 
 app.use("/api", (req, res) => res.status(404).json({ success: false, message: `No route for ${req.method} ${req.originalUrl}` }));
 app.use(errorHandler);
