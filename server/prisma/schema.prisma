@@ -40,6 +40,12 @@ enum PaymentMethod {
   CARD
 }
 
+enum TabStatus {
+  OPEN
+  CLOSED
+  VOID
+}
+
 model User {
   id        String   @id @default(uuid())
   fullName  String
@@ -53,6 +59,9 @@ model User {
   memberships     Membership[]
   sales           Sale[]
   movements       StockMovement[]
+  tabsOpened      Tab[]           @relation("TabOpenedBy")
+  tabsClosed      Tab[]           @relation("TabClosedBy")
+  tabItemsAdded   TabItem[]
 
   @@map("users")
 }
@@ -81,6 +90,8 @@ model Business {
   suppliers   Supplier[]
   movements   StockMovement[]
   sales       Sale[]
+  tabs        Tab[]
+  happyHours  HappyHour[]
 
   @@map("businesses")
 }
@@ -135,6 +146,7 @@ model Product {
   category  Category?       @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   movements StockMovement[]
   saleItems SaleItem[]
+  tabItems  TabItem[]
 
   @@index([businessId, active])
   @@index([businessId, barcode])
@@ -197,6 +209,7 @@ model Sale {
   cashier  User       @relation(fields: [cashierId], references: [id])
   items    SaleItem[]
   payments Payment[]
+  tab      Tab?
 
   @@unique([businessId, receiptNo])
   @@index([businessId, createdAt])
@@ -229,4 +242,69 @@ model Payment {
   sale Sale @relation(fields: [saleId], references: [id], onDelete: Cascade)
 
   @@map("payments")
+}
+
+// Phase 2: club / bar
+
+// A running bill. Stock leaves when a drink is added; closing turns it into one Sale.
+model Tab {
+  id         String    @id @default(uuid())
+  businessId String
+  name       String
+  note       String    @default("")
+  status     TabStatus @default(OPEN)
+  openedById String
+  closedById String?
+  saleId     String?   @unique
+  openedAt   DateTime  @default(now())
+  closedAt   DateTime?
+
+  business Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  openedBy User      @relation("TabOpenedBy", fields: [openedById], references: [id])
+  closedBy User?     @relation("TabClosedBy", fields: [closedById], references: [id])
+  sale     Sale?     @relation(fields: [saleId], references: [id], onDelete: SetNull)
+  items    TabItem[]
+
+  @@index([businessId, status])
+  @@map("tabs")
+}
+
+// unitPrice is locked when the item is added, so happy-hour prices stick.
+model TabItem {
+  id          String   @id @default(uuid())
+  tabId       String
+  productId   String
+  name        String
+  unitPrice   Decimal  @db.Decimal(12, 2)
+  qty         Int
+  priceNote   String   @default("")
+  addedById   String
+  createdAt   DateTime @default(now())
+  lastAddedAt DateTime @default(now())
+
+  tab     Tab     @relation(fields: [tabId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+  addedBy User    @relation(fields: [addedById], references: [id])
+
+  @@index([tabId])
+  @@map("tab_items")
+}
+
+// days: 0-6 with Sunday = 0. startTime == endTime means all day; endTime < startTime runs past midnight.
+model HappyHour {
+  id          String   @id @default(uuid())
+  businessId  String
+  name        String
+  percentOff  Decimal  @db.Decimal(5, 2)
+  days        Int[]
+  startTime   String
+  endTime     String
+  categoryIds String[]
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@index([businessId])
+  @@map("happy_hours")
 }
