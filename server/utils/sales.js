@@ -1,10 +1,10 @@
-// Shared by the register checkout and closing a tab.
+// Shared by the register checkout, tabs, restaurant orders and hotel bills.
 import { httpError, num, round2, str } from "./http.js";
 import { SALE_INCLUDE } from "./serialize.js";
 
 const METHODS = ["CASH", "MPESA", "CARD"];
 
-// lines: [{ productId, name, unitPrice, unitCost, qty }]
+// lines: [{ productId, name, unitPrice, unitCost, qty }]; productId is null for room nights and other charges
 export function totals(business, lines, discount) {
   const subtotal = round2(lines.reduce((a, l) => a + l.unitPrice * l.qty, 0));
   const disc = round2(num(discount));
@@ -29,7 +29,7 @@ export function settle(total, payments) {
 }
 
 // Inside a transaction: takes the next receipt number and writes the sale. Stock is the caller's job.
-export async function insertSale(tx, { business, userId, lines, sums, payment, customerName, orderId = null }) {
+export async function insertSale(tx, { business, userId, lines, sums, payment, customerName, orderId = null, bookingId = null }) {
   const { receiptCounter } = await tx.business.update({
     where: { id: business.id },
     data: { receiptCounter: { increment: 1 } },
@@ -48,6 +48,7 @@ export async function insertSale(tx, { business, userId, lines, sums, payment, c
       change: payment.change,
       customerName: str(customerName),
       orderId,
+      bookingId,
       items: {
         create: lines.map((l) => ({
           productId: l.productId,

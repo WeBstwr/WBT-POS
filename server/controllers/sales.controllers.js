@@ -108,7 +108,7 @@ export const refund = handle(async (req, res) => {
     });
     if (flipped.count === 0) throw httpError(400, "This sale was already refunded.");
     for (const i of s.items) {
-      if (!i.product.trackStock) continue;
+      if (!i.product?.trackStock) continue; // room nights and other charges have no product
       await tx.product.update({ where: { id: i.productId }, data: { stockQty: { increment: i.qty } } });
       await tx.stockMovement.create({
         data: {

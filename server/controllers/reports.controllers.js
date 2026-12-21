@@ -48,9 +48,10 @@ export const summary = handle(async (req, res) => {
   const cash = {};
   done.forEach((s) => {
     s.items.forEach((i) => {
-      prod[i.productId] = prod[i.productId] || { productId: i.productId, name: i.name, qty: 0, revenue: 0 };
-      prod[i.productId].qty += i.qty;
-      prod[i.productId].revenue = round2(prod[i.productId].revenue + N(i.lineTotal));
+      const key = i.productId || `name:${i.name}`; // lines without a product (room nights) group by name
+      prod[key] = prod[key] || { productId: i.productId, name: i.name, qty: 0, revenue: 0 };
+      prod[key].qty += i.qty;
+      prod[key].revenue = round2(prod[key].revenue + N(i.lineTotal));
     });
     cash[s.cashierId] = cash[s.cashierId] || { cashierId: s.cashierId, name: s.cashier?.fullName || "Unknown", sales: 0, revenue: 0 };
     cash[s.cashierId].sales += 1;
