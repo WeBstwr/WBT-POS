@@ -12,8 +12,8 @@ export const MODULES = {
   happyHour: { label: "Happy hour pricing", description: "Automatic discounts on set days and times." },
   tables: { label: "Tables & orders", description: "Floor plan, orders per table or takeaway, split bills." },
   kitchen: { label: "Kitchen screen", description: "Orders go to a kitchen display that marks dishes ready.", requires: "tables" },
-  rooms: { label: "Rooms", description: "Room list, rates and status.", comingSoon: true, phase: 4 },
-  bookings: { label: "Bookings", description: "Reservations, check-in and check-out.", comingSoon: true, phase: 4 },
+  rooms: { label: "Rooms", description: "Room board, rates and housekeeping status." },
+  bookings: { label: "Bookings & guests", description: "Reservations, check-in and check-out, charges to the room.", requires: "rooms" },
 };
 
 const CORE = ["sales", "products", "inventory", "suppliers", "staff", "reports"];
@@ -50,8 +50,8 @@ export const BUSINESS_TYPES = {
     label: "Hotel / Lodging",
     icon: "bed",
     tagline: "Hotels, guest houses, Airbnbs, lodges.",
-    modules: [...CORE],
-    extraModules: ["rooms", "bookings"],
+    modules: [...CORE, "rooms", "bookings"],
+    extraModules: ["tables", "kitchen"],
     categories: ["Restaurant", "Bar", "Laundry", "Room service"],
     units: ["pcs", "night", "plate", "bottle"],
   },
@@ -65,6 +65,7 @@ export const SETUP_STEPS = [
   { key: "modules", label: "Modules" },
   { key: "categories", label: "Categories" },
   { key: "products", label: "First products" },
+  { key: "rooms", label: "Rooms", module: "rooms" },
   { key: "tables", label: "Tables", module: "tables" },
   { key: "happyHour", label: "Happy hour", module: "happyHour" },
   { key: "staff", label: "Staff", module: "staff" },

@@ -8,6 +8,7 @@ import { useAsync } from "../../../utils/useAsync.js";
 import { money } from "../../../utils/format.js";
 import { RuleForm, daysLabel, hoursLabel } from "../../App/HappyHour/HappyHour.jsx";
 import { AddTablesForm } from "../../App/Tables/Tables.jsx";
+import { AddRoomsForm } from "../../App/Rooms/Rooms.jsx";
 import { toast } from "../../../store/toastStore.js";
 import { CURRENCIES, MODULES, SETUP_STEPS, missingRequirement, typeInfo } from "../../../config/businessTypes.js";
 import "../onboarding.css";
@@ -75,6 +76,7 @@ export default function Setup() {
             {current === "modules" && <ModulesStep {...props} />}
             {current === "categories" && <CategoriesStep {...props} />}
             {current === "products" && <ProductsStep {...props} />}
+            {current === "rooms" && <RoomsStep {...props} />}
             {current === "tables" && <TablesStep {...props} />}
             {current === "happyHour" && <HappyHourStep {...props} />}
             {current === "staff" && <StaffStep {...props} />}
@@ -399,6 +401,35 @@ function ProductsStep({ business, next, back }) {
         <button type="button" className="btn btn-ghost" onClick={back}><Icon name="arrowLeft" /> Back</button>
         <button type="button" className="btn btn-primary" onClick={next}>
           {products?.length ? "Continue" : "Skip for now"} <Icon name="arrowRight" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function RoomsStep({ business, next, back }) {
+  const { data: rooms, reload } = useAsync(() => api("/api/rooms"), []);
+  return (
+    <div>
+      <h2>Your rooms</h2>
+      <p className="lead">
+        Add your rooms with their nightly rate. Add each room type in turn, for example four Standard rooms from 101,
+        then two Deluxe from 201.
+      </p>
+      <AddRoomsForm existing={rooms || []} onAdded={reload} />
+      {rooms?.length > 0 && (
+        <div className="added-list">
+          {rooms.map((r) => (
+            <span key={r.id} className="badge badge-primary" style={{ fontSize: "1.3rem", padding: "0.4rem 1.2rem" }}>
+              {r.name} · {r.type} · {money(r.rate, business.currency)}
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="wizard-actions">
+        <button type="button" className="btn btn-ghost" onClick={back}><Icon name="arrowLeft" /> Back</button>
+        <button type="button" className="btn btn-primary" onClick={next}>
+          {rooms?.length ? "Continue" : "Skip for now"} <Icon name="arrowRight" />
         </button>
       </div>
     </div>
