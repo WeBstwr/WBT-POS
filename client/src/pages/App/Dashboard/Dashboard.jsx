@@ -93,11 +93,22 @@ export default function Dashboard() {
             </div>
           )}
 
+          {data.openOrders?.ready > 0 && (
+            <Link to="/app/tables" className="hh-banner">
+              <Icon name="flame" />
+              <span><strong>{data.openOrders.ready} dish{data.openOrders.ready === 1 ? "" : "es"} ready</strong> at the pass · waiting to be served</span>
+            </Link>
+          )}
+
           <div className="grid grid-4">
             <StatTile icon="wallet" label="Revenue today" value={money(data.today.revenue, cur)} delta={delta} deltaLabel="vs yesterday" />
             <StatTile icon="receipt" label="Sales today" value={number(data.today.sales)} />
             <StatTile icon="chart" label="Average sale" value={money(data.today.avgSale, cur)} />
-            {data.openTabs ? (
+            {data.openOrders ? (
+              <Link to="/app/tables" className="tile-link">
+                <StatTile icon="table" label={`Open orders · ${data.openOrders.count}`} value={money(data.openOrders.due, cur)} />
+              </Link>
+            ) : data.openTabs ? (
               <Link to="/app/tabs" className="tile-link">
                 <StatTile icon="glass" label={`Open tabs · ${data.openTabs.count}`} value={money(data.openTabs.total, cur)} />
               </Link>

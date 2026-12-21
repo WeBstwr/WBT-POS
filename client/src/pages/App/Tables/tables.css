@@ -1,0 +1,79 @@
+.floor-area { margin-bottom: 2.4rem; }
+.floor-title { font-size: 1.5rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 1rem; }
+.floor-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); gap: 1.4rem; }
+
+.table-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-height: 14rem;
+  padding: 1.6rem 1.8rem;
+  text-align: left;
+  cursor: pointer;
+  border-left: 5px solid var(--border-strong);
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+.table-card:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
+.table-card h3 { font-size: 2rem; }
+.table-card.free { background: var(--surface-2); }
+.table-card.busy { border-left-color: var(--primary); }
+.table-card.ready { border-left-color: var(--accent); }
+.table-due { font-family: var(--font-head); font-weight: 600; font-size: 2.2rem; color: var(--ink); }
+.table-flags { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: auto; }
+
+.add-tables { display: grid; grid-template-columns: 9rem 1fr 9rem 1fr auto; gap: 1rem; align-items: end; }
+@media (max-width: 800px) { .add-tables { grid-template-columns: 1fr 1fr; } }
+
+/* order screen */
+.order-head { display: flex; align-items: center; gap: 1.6rem; flex-wrap: wrap; }
+.order-head > div:nth-child(2) { flex: 1; }
+.order-head h2 { font-size: 2.4rem; }
+.order-group { padding: 1rem 2rem 0.4rem; font-size: 1.2rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.item-note { font-style: italic; color: var(--warning); }
+.item-status { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+.note-btn { padding: 0 0.6rem; }
+
+.pay-modes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.8rem; }
+.pay-item { display: grid; grid-template-columns: 1fr auto auto; gap: 1.2rem; align-items: center; padding: 0.8rem 0; border-bottom: 1px solid var(--border); }
+.share { text-align: center; padding: 1.6rem; border-radius: var(--radius); background: var(--primary-soft); color: var(--primary); }
+.share strong { display: block; font-family: var(--font-head); font-size: 2.8rem; }
+
+/* kitchen screen */
+.kitchen { display: grid; grid-template-columns: 2fr 1fr; gap: 2rem; align-items: start; }
+.kitchen-col h2 { font-size: 1.8rem; margin-bottom: 1.2rem; display: flex; gap: 0.8rem; align-items: center; }
+.kitchen-col h2 .icon { width: 2.2rem; height: 2.2rem; color: var(--primary); }
+.ticket-item .icon { width: 2rem; height: 2rem; }
+.ticket { align-self: start; }
+.ticket-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(26rem, 1fr)); gap: 1.4rem; }
+.ticket { display: flex; flex-direction: column; border-top: 5px solid var(--primary); }
+.ticket.late { border-top-color: var(--accent); }
+.ticket.very-late { border-top-color: var(--danger); }
+.ticket.done { border-top-color: var(--success); }
+.ticket-head { display: flex; justify-content: space-between; gap: 1rem; padding: 1.2rem 1.6rem; border-bottom: 1px solid var(--border); }
+.ticket-head h3 { font-size: 2rem; }
+.ticket-age { font-family: var(--font-head); font-weight: 700; font-size: 1.8rem; }
+.ticket.late .ticket-age { color: var(--warning); }
+.ticket.very-late .ticket-age { color: var(--danger); }
+.ticket-items { display: flex; flex-direction: column; }
+.ticket-item {
+  display: grid;
+  grid-template-columns: 3.2rem 1fr auto;
+  gap: 1rem;
+  align-items: center;
+  padding: 1rem 1.6rem;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: none;
+  text-align: left;
+  font: inherit;
+  font-size: 1.6rem;
+  cursor: pointer;
+}
+.ticket-item:hover { background: var(--surface-2); }
+.ticket-item .tq { font-family: var(--font-head); font-weight: 700; font-size: 1.9rem; }
+.ticket-item.is-ready { color: var(--muted); }
+.ticket-item.is-ready .ti-name { text-decoration: line-through; }
+.ticket-item .icon { color: var(--success); }
+.ticket-foot { padding: 1.2rem 1.6rem; display: flex; gap: 0.8rem; }
+.ticket-foot .btn { flex: 1; }
+@media (max-width: 1100px) { .kitchen { grid-template-columns: 1fr; } }

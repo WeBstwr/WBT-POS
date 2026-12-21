@@ -49,3 +49,6 @@
 .tile-link { color: inherit; text-decoration: none; }
 .tile-link:hover { text-decoration: none; }
 .tile-link .stat-tile:hover { border-color: var(--primary); }
+
+a.hh-banner { color: inherit; text-decoration: none; }
+a.hh-banner:hover { text-decoration: none; border-color: var(--accent); }
