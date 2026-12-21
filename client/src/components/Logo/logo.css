@@ -1,0 +1,14 @@
+.logo { display: inline-flex; align-items: center; gap: 1rem; }
+.logo-mark { width: 3.2rem; height: 3.2rem; flex-shrink: 0; }
+.logo-text {
+  font-family: var(--font-head);
+  font-weight: 700;
+  font-size: 2rem;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.logo-text span { color: var(--primary); }
+.logo-light .logo-text { color: #fff; }
+.logo-light .logo-text span { color: var(--accent); }
+.logo-lg .logo-mark { width: 4rem; height: 4rem; }
+.logo-lg .logo-text { font-size: 2.6rem; }

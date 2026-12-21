@@ -1,0 +1,34 @@
+.receipt {
+  max-width: 36rem;
+  margin: 0 auto;
+  padding: 2rem;
+  background: #fff;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  font-size: 1.35rem;
+  color: #111;
+}
+.receipt-head { text-align: center; margin-bottom: 1.2rem; }
+.receipt-head h3 { font-size: 1.8rem; color: #111; }
+.receipt-head p { color: #444; font-size: 1.25rem; }
+.receipt-meta { display: flex; justify-content: space-between; gap: 1rem; font-size: 1.2rem; color: #444; }
+.receipt-refunded {
+  margin: 1rem 0;
+  padding: 0.4rem;
+  text-align: center;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  color: var(--danger);
+  border: 2px solid var(--danger);
+}
+.receipt-items { width: 100%; margin: 1.2rem 0; border-collapse: collapse; border-top: 1px dashed #999; border-bottom: 1px dashed #999; }
+.receipt-items td { padding: 0.6rem 0; vertical-align: top; }
+.receipt-items td small { display: block; color: #555; font-size: 1.2rem; }
+.receipt-items td.num { text-align: right; white-space: nowrap; }
+.receipt-line { display: flex; justify-content: space-between; padding: 0.2rem 0; }
+.receipt-line.strong { font-weight: 800; font-size: 1.5rem; }
+.receipt-foot { margin-top: 1.4rem; text-align: center; font-style: italic; }
+.receipt-brand { margin-top: 0.8rem; text-align: center; font-size: 1.1rem; color: #888; }
+@media print {
+  .receipt { border: none; padding: 0; font-size: 12px; }
+}
