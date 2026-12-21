@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import Icon from "../../../components/Icon/Icon.jsx";
 import Modal from "../../../components/Modal/Modal.jsx";
 import useBusinessStore from "../../../store/businessStore.js";
@@ -39,7 +39,13 @@ export default function Bookings() {
   const cur = business.currency;
   const navigate = useNavigate();
   const [view, setView] = useState("arrivals");
-  const [creating, setCreating] = useState(null);
+  const [params, setParams] = useSearchParams();
+  // /app/bookings?new=1 (the dashboard's "New booking") opens the form straight away
+  const [creating, setCreating] = useState(() => (params.get("new") ? {} : null));
+  const closeForm = () => {
+    setCreating(null);
+    if (params.get("new")) setParams({}, { replace: true });
+  };
 
   return (
     <div className="page">
@@ -61,7 +67,7 @@ export default function Bookings() {
         <BookingList view={view} currency={cur} />
       )}
       {creating && (
-        <NewBookingModal room={creating.room} date={creating.date} onClose={() => setCreating(null)} onSaved={(b) => navigate(`/app/bookings/${b.id}`)} />
+        <NewBookingModal room={creating.room} date={creating.date} onClose={closeForm} onSaved={(b) => navigate(`/app/bookings/${b.id}`)} />
       )}
     </div>
   );
