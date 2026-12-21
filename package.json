@@ -1,0 +1,16 @@
+{
+  "name": "wbt-pos",
+  "private": true,
+  "version": "0.1.0",
+  "description": "WBT POS: multi-tenant point of sale (client + server)",
+  "scripts": {
+    "dev": "concurrently -k -n server,client -c cyan,magenta \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
+    "install:all": "npm install && npm install --prefix server && npm install --prefix client",
+    "db:setup": "npm run db:deploy --prefix server && npm run db:seed --prefix server",
+    "build": "npm run build --prefix client",
+    "db:studio": "npm run db:studio --prefix server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.5"
+  }
+}
