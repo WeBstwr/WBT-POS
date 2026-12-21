@@ -23,11 +23,10 @@ pages each in their own folder with a lowercase CSS file, Zustand stores in `sto
 1. **Core + Shop** (done)
 2. **Club / Bar** (done): open tabs, happy-hour pricing, stock by bottle/shot (a product's unit)
 3. **Restaurant** (done): tables, kitchen screen, bill splitting
-4. Hotel: rooms, bookings, check-in/out, charges posted to a room
+4. **Hotel** (done): rooms, bookings, check-in/out, charges posted to a room
 
-The data model and module registry support all four types from day one. Any type can be
-chosen. The core modules work for every type, and type-specific modules from later phases show
-as "coming soon".
+All four types are built. The core modules work for every type, and any type can switch on
+another type's modules in Settings (a hotel restaurant can add tables and the kitchen screen).
 
 ## Build order
 
@@ -79,6 +78,16 @@ as "coming soon".
 - **OrderItem**: orderId, productId, name, unitPrice (locked when added), qty, paidQty, note (for
   the kitchen), priceNote, status (`PENDING|COOKING|READY|SERVED`), round, addedById, sentAt,
   readyAt, servedAt
+- **Room** (phase 4): businessId, name, type, rate (per night), capacity, floor, housekeeping
+  (`CLEAN|DIRTY|OUT_OF_ORDER`)
+- **Booking**: businessId, number (per business, from `Business.bookingCounter`), roomId? (empty if
+  the room was removed), roomName (kept for history), guestName, guestPhone, guestIdNo, adults,
+  checkIn and checkOut (`YYYY-MM-DD`: a stay is whole nights), rate (locked when booked), status
+  (`RESERVED|CHECKED_IN|CHECKED_OUT|CANCELLED`), note, createdById, checkedOutById?, createdAt,
+  checkedInAt?, checkedOutAt?, cancelledAt?; `Sale.bookingId` links each settlement's sale
+- **BookingCharge**: bookingId, kind (`ROOM|ITEM|OTHER`), productId? (menu items only),
+  description, unitPrice, qty, paidQty, addedById, createdAt. `SaleItem.productId` is optional
+  so room nights and other charges can be sale lines.
 
 Every tenant-owned table has `businessId`, and every query filters by it.
 
@@ -100,11 +109,12 @@ description, suggested modules and setup steps.
 
 - Core modules (every type): `sales`, `products`, `inventory`, `suppliers`, `staff`, `reports`
 - Type modules: club → `tabs`, `happyHour`; restaurant → `tables`, `kitchen` (needs `tables`),
-  with `happyHour` optional; hotel → `rooms`, `bookings` (coming soon).
+  with `happyHour` optional; hotel → `rooms`, `bookings` (needs `rooms`), with `tables` and
+  `kitchen` optional.
 
 Setup wizard, where every step is skippable and editable later in Settings:
-**Business details → Currency & tax → Modules → Categories → First products → Tables → Happy hour → Staff → Done.**
-A step tied to a module (Tables, Happy hour, Staff) only shows when that module is on.
+**Business details → Currency & tax → Modules → Categories → First products → Rooms → Tables → Happy hour → Staff → Done.**
+A step tied to a module (Rooms, Tables, Happy hour, Staff) only shows when that module is on.
 Unfinished steps stay as a checklist on the dashboard.
 
 ## Club / Bar (phase 2)
@@ -158,6 +168,34 @@ The order closes by itself once every item is paid. Every change runs in a trans
 locks the order's row, so two tills can't take the same payment twice; seating guests locks the
 table's row, so two waiters can't open the same table.
 
+## Hotel (phase 4)
+
+**Rooms.** Owners and managers add rooms with a type, nightly rate, how many they sleep and a
+floor ("Add 101–108" in one go; the floor comes from the number). The room board groups rooms
+by floor and shows each one available, occupied, leaving today, arriving, needing cleaning or
+out of order. Anyone can mark a room clean or dirty; tapping an available room checks in a
+walk-in guest.
+
+**Bookings.** Arrivals, In house, Departures, Upcoming and Past lists, plus a two-week calendar
+with rooms down the side.
+- A room can't be double-booked: stays may only touch (one guest leaves the day the next arrives).
+  A booking can't start in the past or hold more guests than the room sleeps.
+- **Check in** only from the arrival date, and only into a clean room with nobody in it. It posts
+  the room nights to the guest's bill.
+- Before check-in anything can change; afterwards only the departure date and guest details.
+  The room nights follow the departure date, but never below the nights already paid.
+- **Cancel** only before check-in.
+
+**The guest's bill.** While checked in, staff add meals and drinks from the menu (stock leaves
+then) or any other charge (laundry, minibar). The register's **Charge to room** moves the cart
+onto an in-house guest's bill. Only an owner or manager can remove an unpaid charge (stock goes
+back).
+
+**Paying and leaving.** **Settle bill** pays everything due so far as one sale (split payments
+allowed). **Check out** needs a zero balance (**Settle & check out** does both) and marks the room
+for cleaning. Every change locks the booking's row, then the room's: two tills can't book the
+same room, check the same guest in twice or take the same payment twice.
+
 ## Smart low-stock recommendations
 
 For every tracked product:
@@ -184,12 +222,14 @@ For every tracked product:
 | sales | `GET` (filters), `GET /:id`, `POST` (checkout), `POST /:id/refund` |
 | staff | `GET`, `POST`, `PATCH /:id`, `DELETE /:id` |
 | reports | `GET /summary?from&to` (totals, by payment method, by day, top products, by cashier) |
-| dashboard | `GET /` (today's stats, recent sales, recommendations, setup checklist, open tabs, open orders, running happy hours) |
+| dashboard | `GET /` (today's stats, recent sales, recommendations, setup checklist, open tabs, open orders, hotel occupancy and today's arrivals/departures, running happy hours) |
 | tabs | `GET ?status=OPEN\|CLOSED\|VOID`, `POST`, `GET /:id`, `POST /:id/items`, `PATCH /:id/items/:itemId`, `POST /:id/close`, `POST /:id/void` |
 | happy-hours | `GET`, `POST`, `PATCH /:id`, `DELETE /:id` (owner and manager change them) |
 | tables | `GET` (with each table's open order), `POST`, `PATCH /:id`, `DELETE /:id` (owner and manager change them) |
 | orders | `GET ?status=`, `POST`, `GET /:id`, `PATCH /:id` (guests, note, move), `POST /:id/items`, `PATCH /:id/items/:itemId`, `POST /:id/send`, `POST /:id/status`, `POST /:id/pay`, `POST /:id/void` |
 | kitchen | `GET /` (tickets: one per order and round) |
+| rooms | `GET` (with occupant and arriving guest), `POST`, `PATCH /:id`, `DELETE /:id` (owner and manager), `PATCH /:id/housekeeping` (anyone) |
+| bookings | `GET ?view=arrivals\|inhouse\|departures\|upcoming\|past`, `GET /calendar?from&days`, `POST` (`checkInNow` for walk-ins), `GET /:id`, `PATCH /:id`, `POST /:id/check-in`, `POST /:id/cancel`, `POST /:id/charges`, `DELETE /:id/charges/:chargeId` (owner and manager), `POST /:id/pay`, `POST /:id/check-out` |
 
 ## Screens
 
@@ -211,6 +251,9 @@ For every tracked product:
   - `/app/tables`: floor plan, takeaway orders, paid and voided orders, table editing
   - `/app/orders/:id`: one order with the dish picker, rounds, payment and split bill
   - `/app/kitchen`: kitchen display
+  - `/app/rooms`: room board by floor, housekeeping, room editing
+  - `/app/bookings`, `/app/bookings/:id`: booking lists and calendar; one booking with the
+    guest's bill, charges, settlement and check-in/out
 
 ## Folder layout
 
