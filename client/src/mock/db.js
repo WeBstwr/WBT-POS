@@ -22,6 +22,8 @@ const emptyDb = () => ({
   happyHours: [],
   diningTables: [],
   orders: [],
+  rooms: [],
+  bookings: [],
 });
 
 export function loadDb() {
@@ -165,6 +167,7 @@ function seed(db) {
   db.businesses[0].receiptCounter = counter;
   seedLounge(db, userId, cashierId);
   seedBistro(db, userId, cashierId);
+  seedInn(db, userId, cashierId);
   return db;
 }
 
@@ -297,4 +300,84 @@ function seedBistro(db, ownerId, staffId) {
       items: [item(1, 1, "READY", 1, 13), item(0, 1, "READY", 1, 13)],
     },
   );
+}
+
+// Fourth demo business: a hotel with guests in, an arrival today and one leaving today.
+function seedInn(db, ownerId, staffId) {
+  const nowIso = new Date().toISOString();
+  const day = (offset) => {
+    const d = new Date();
+    d.setDate(d.getDate() + offset);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  const businessId = uid();
+  db.businesses.push({
+    id: businessId, name: "Demo Inn", type: "HOTEL", currency: "KES", taxRate: 0, phone: "0700000003",
+    address: "Nyali, Mombasa", receiptFooter: "Karibu tena! We hope you enjoyed your stay.",
+    modules: ["sales", "products", "inventory", "suppliers", "staff", "reports", "rooms", "bookings"],
+    setupStep: "done", setupCompleted: true, receiptCounter: 0, orderCounter: 0, bookingCounter: 4, ownerId, createdAt: nowIso,
+  });
+  db.memberships.push(
+    { id: uid(), userId: ownerId, businessId, role: "OWNER", active: true, createdAt: nowIso },
+    { id: uid(), userId: staffId, businessId, role: "CASHIER", active: true, createdAt: nowIso },
+  );
+  const cats = {};
+  ["Restaurant", "Bar", "Laundry", "Services"].forEach((name) => {
+    cats[name] = uid();
+    db.categories.push({ id: cats[name], businessId, name, createdAt: nowIso });
+  });
+  const items = [
+    ["Breakfast buffet", "Restaurant", 1200, 500, false, "plate"],
+    ["Club sandwich", "Restaurant", 900, 350, false, "plate"],
+    ["Tusker Lager 500ml", "Bar", 350, 190, true, "bottle"],
+    ["Soda 300ml", "Bar", 150, 45, true, "pcs"],
+    ["Laundry (per item)", "Laundry", 200, 50, false, "pcs"],
+    ["Airport transfer", "Services", 3000, 1500, false, "trip"],
+  ];
+  const ids = items.map(([name, cat, price, cost, trackStock, unit]) => {
+    const id = uid();
+    db.products.push({
+      id, businessId, categoryId: cats[cat], name, sku: "", barcode: "", price, cost,
+      stockQty: trackStock ? 48 : 0, reorderLevel: trackStock ? 12 : 0, unit, trackStock, active: true, createdAt: nowIso,
+    });
+    return id;
+  });
+  const room = {};
+  [["101", "Standard", 4500, 2, "1"], ["102", "Standard", 4500, 2, "1"], ["103", "Standard", 4500, 2, "1"], ["104", "Standard", 4500, 2, "1"],
+    ["201", "Deluxe", 7500, 3, "2"], ["202", "Deluxe", 7500, 3, "2"], ["203", "Deluxe", 7500, 3, "2"], ["301", "Suite", 12000, 4, "3"]]
+    .forEach(([name, type, rate, capacity, floor]) => {
+      room[name] = { id: uid(), businessId, name, type, rate, capacity, floor, housekeeping: "CLEAN", createdAt: nowIso };
+      db.rooms.push(room[name]);
+    });
+  room["104"].housekeeping = "DIRTY";
+  room["203"].housekeeping = "OUT_OF_ORDER";
+
+  const booking = (number, r, guestName, guestPhone, adults, inOff, outOff, status) => ({
+    id: uid(), businessId, number, roomId: r.id, roomName: r.name, guestName, guestPhone, guestIdNo: "", adults,
+    checkIn: day(inOff), checkOut: day(outOff), rate: r.rate, status, note: "", createdById: staffId, createdAt: nowIso,
+    checkedInAt: status === "CHECKED_IN" ? nowIso : null, checkedOutAt: null, cancelledAt: null, charges: [],
+  });
+  const roomCharge = (b) => ({
+    id: uid(), kind: "ROOM", productId: null, description: `Room ${b.roomName}`, unitPrice: b.rate,
+    qty: (Date.UTC(...b.checkOut.split("-").map((x, i) => (i === 1 ? x - 1 : +x))) - Date.UTC(...b.checkIn.split("-").map((x, i) => (i === 1 ? x - 1 : +x)))) / 86400000,
+    paidQty: 0, addedById: staffId, createdAt: nowIso,
+  });
+  const itemCharge = (idx, qty) => {
+    const [name, , price, , trackStock] = items[idx];
+    if (trackStock) {
+      const p = db.products.find((x) => x.id === ids[idx]);
+      p.stockQty -= qty;
+      db.movements.push({ id: uid(), businessId, productId: p.id, userId: staffId, type: "SALE", qty: -qty, supplierId: null, note: "Room charge", createdAt: nowIso });
+    }
+    return { id: uid(), kind: "ITEM", productId: ids[idx], description: name, unitPrice: price, qty, paidQty: 0, addedById: staffId, createdAt: nowIso };
+  };
+
+  const amina = booking(1, room["102"], "Amina Hassan", "0722123456", 2, -1, 2, "CHECKED_IN");
+  amina.charges.push(roomCharge(amina), itemCharge(0, 2), itemCharge(2, 3));
+  const david = booking(2, room["103"], "David Kim", "0733987654", 1, -2, 0, "CHECKED_IN");
+  david.charges.push(roomCharge(david), itemCharge(5, 1));
+  const peter = booking(3, room["201"], "Peter Otieno", "0711222333", 2, 0, 2, "RESERVED");
+  const grace = booking(4, room["301"], "Grace Mwangi", "0700555666", 3, 3, 7, "RESERVED");
+  grace.note = "Anniversary: flowers in the room";
+  db.bookings.push(amina, david, peter, grace);
 }

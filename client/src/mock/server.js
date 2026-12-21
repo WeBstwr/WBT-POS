@@ -20,7 +20,7 @@ const httpError = (status, message) => new HttpError(status, message);
 // ---------- helpers ----------
 const publicUser = (u) => ({ id: u.id, fullName: u.fullName, email: u.email, phone: u.phone });
 const publicBusiness = (b) => {
-  const { receiptCounter, orderCounter, ...rest } = b;
+  const { receiptCounter, orderCounter, bookingCounter, ...rest } = b;
   return rest;
 };
 
@@ -260,6 +260,7 @@ route("POST", "/api/businesses", (ctx) => {
     setupCompleted: false,
     receiptCounter: 0,
     orderCounter: 0,
+    bookingCounter: 0,
     ownerId: user.id,
     createdAt: new Date().toISOString(),
   };
@@ -582,7 +583,7 @@ function settle(total, payments) {
 }
 
 // lines: [{ productId, name, unitPrice, unitCost, qty }]
-function createSale(ctx, { business, user, lines, discount, payments, customerName, tabId = null, orderId = null }) {
+function createSale(ctx, { business, user, lines, discount, payments, customerName, tabId = null, orderId = null, bookingId = null }) {
   const subtotal = round2(lines.reduce((a, l) => a + l.unitPrice * l.qty, 0));
   const disc = round2(num(discount));
   if (disc < 0 || disc > subtotal) throw httpError(400, "Discount can't be more than the subtotal.");
@@ -606,6 +607,7 @@ function createSale(ctx, { business, user, lines, discount, payments, customerNa
     customerName: String(customerName || "").trim(),
     tabId,
     orderId,
+    bookingId,
     items: lines.map((l) => ({ id: uid(), ...l, lineTotal: round2(l.unitPrice * l.qty) })),
     payments: pays.map((p) => ({ id: uid(), ...p })),
     createdAt: new Date().toISOString(),
@@ -811,9 +813,10 @@ route("GET", "/api/reports/summary", (ctx) => {
   const prod = {};
   done.forEach((s) =>
     s.items.forEach((i) => {
-      prod[i.productId] = prod[i.productId] || { productId: i.productId, name: i.name, qty: 0, revenue: 0 };
-      prod[i.productId].qty += i.qty;
-      prod[i.productId].revenue = round2(prod[i.productId].revenue + i.lineTotal);
+      const key = i.productId || `name:${i.name}`;
+      prod[key] = prod[key] || { productId: key, name: i.name, qty: 0, revenue: 0 };
+      prod[key].qty += i.qty;
+      prod[key].revenue = round2(prod[key].revenue + i.lineTotal);
     }),
   );
 
@@ -1429,6 +1432,391 @@ route("POST", "/api/orders/:id/void", (ctx) => {
   return ok(orderSummary(ctx.db, o), `Order #${o.number} voided and stock returned.`);
 });
 
+
+// ---------- rooms & bookings (hotel) ----------
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const ACTIVE = ["RESERVED", "CHECKED_IN"];
+const HOUSEKEEPING = ["CLEAN", "DIRTY", "OUT_OF_ORDER"];
+const dayNum = (d) => Math.round(Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 86400000);
+const fromDayNum = (n) => new Date(n * 86400000).toISOString().slice(0, 10);
+const todayKey = () => dayKey(new Date());
+// a real calendar date: "2026-02-30" would otherwise roll over into March
+const isDay = (d) => typeof d === "string" && DATE_RE.test(d) && fromDayNum(dayNum(d)) === d;
+const nightsOf = (b) => dayNum(b.checkOut) - dayNum(b.checkIn);
+const prettyDate = (d) => new Date(`${d}T00:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+
+function bookingSummary(db, b) {
+  const charged = round2(b.charges.reduce((a, c) => a + c.unitPrice * c.qty, 0));
+  const paid = round2(b.charges.reduce((a, c) => a + c.unitPrice * c.paidQty, 0));
+  // before check-in nothing is posted yet: show what the stay will cost
+  const total = b.status === "RESERVED" ? round2(nightsOf(b) * b.rate) : charged;
+  const room = db.rooms.find((r) => r.id === b.roomId);
+  return {
+    id: b.id, number: b.number, roomId: b.roomId, roomName: b.roomName, roomType: room ? room.type : "",
+    guestName: b.guestName, guestPhone: b.guestPhone, guestIdNo: b.guestIdNo, adults: b.adults,
+    checkIn: b.checkIn, checkOut: b.checkOut, nights: nightsOf(b), rate: b.rate, status: b.status, note: b.note,
+    createdAt: b.createdAt, checkedInAt: b.checkedInAt, checkedOutAt: b.checkedOutAt, cancelledAt: b.cancelledAt,
+    total, paid, balance: round2(total - paid),
+  };
+}
+
+function bookingDetail(db, b) {
+  return {
+    ...bookingSummary(db, b),
+    createdByName: userName(db, b.createdById),
+    charges: b.charges.map((c) => ({ ...c, lineTotal: round2(c.unitPrice * c.qty), addedByName: userName(db, c.addedById) })),
+    receipts: db.sales
+      .filter((x) => x.bookingId === b.id)
+      .sort((a, c) => new Date(a.createdAt) - new Date(c.createdAt))
+      .map((x) => ({ id: x.id, receiptNo: x.receiptNo, total: x.total, status: x.status, createdAt: x.createdAt })),
+  };
+}
+
+function findBooking(ctx, business, statuses) {
+  const b = ctx.db.bookings.find((x) => x.id === ctx.params.id && x.businessId === business.id);
+  if (!b) throw httpError(404, "Booking not found.");
+  if (statuses && !statuses.includes(b.status)) {
+    const why = { RESERVED: "hasn't checked in yet", CHECKED_IN: "is already checked in", CHECKED_OUT: "has already checked out", CANCELLED: "was cancelled" };
+    throw httpError(400, `This booking ${why[b.status]}.`);
+  }
+  return b;
+}
+
+function readDates(checkIn, checkOut) {
+  if (!isDay(checkIn) || !isDay(checkOut)) throw httpError(400, "Pick arrival and departure dates.");
+  const n = dayNum(checkOut) - dayNum(checkIn);
+  if (n < 1) throw httpError(400, "Departure must be at least one night after arrival.");
+  if (n > 365) throw httpError(400, "A booking can be at most 365 nights.");
+  return n;
+}
+
+function assertRoomFree(db, room, checkIn, checkOut, exceptId) {
+  const clash = db.bookings.find(
+    (b) => b.roomId === room.id && b.id !== exceptId && ACTIVE.includes(b.status) && b.checkIn < checkOut && checkIn < b.checkOut,
+  );
+  if (clash) throw httpError(409, `Room ${room.name} is already booked from ${prettyDate(clash.checkIn)} to ${prettyDate(clash.checkOut)} (${clash.guestName}).`);
+}
+
+function roomChargeOf(b) {
+  return b.charges.find((c) => c.kind === "ROOM");
+}
+
+function checkIn(ctx, business, user, b) {
+  const room = ctx.db.rooms.find((r) => r.id === b.roomId);
+  if (!room) throw httpError(400, "This booking's room was removed. Pick another room first.");
+  if (b.checkIn > todayKey()) throw httpError(400, `This booking starts on ${prettyDate(b.checkIn)}.`);
+  if (room.housekeeping === "OUT_OF_ORDER") throw httpError(400, `Room ${room.name} is out of order.`);
+  if (room.housekeeping === "DIRTY") throw httpError(400, `Room ${room.name} still needs cleaning. Mark it clean first.`);
+  if (ctx.db.bookings.some((x) => x.roomId === room.id && x.status === "CHECKED_IN")) throw httpError(409, `Someone is still checked in to Room ${room.name}.`);
+  const now = new Date().toISOString();
+  b.status = "CHECKED_IN";
+  b.checkedInAt = now;
+  b.charges.push({
+    id: uid(), kind: "ROOM", productId: null, description: `Room ${room.name}`, unitPrice: b.rate, qty: nightsOf(b), paidQty: 0,
+    addedById: user.id, createdAt: now,
+  });
+}
+
+function roomRow(db, r) {
+  const occ = db.bookings.find((b) => b.roomId === r.id && b.status === "CHECKED_IN");
+  const arr = db.bookings
+    .filter((b) => b.roomId === r.id && b.status === "RESERVED" && b.checkIn <= todayKey())
+    .sort((a, b) => (a.checkIn < b.checkIn ? -1 : 1))[0];
+  const pick = (b) => (b ? { bookingId: b.id, number: b.number, guestName: b.guestName, checkIn: b.checkIn, checkOut: b.checkOut } : null);
+  return { ...r, occupant: pick(occ), arriving: pick(arr) };
+}
+
+function readRoom(body, existing = {}) {
+  const name = body.name !== undefined ? String(body.name).trim() : existing.name;
+  if (!name) throw httpError(400, "Give the room a name or number, like 101.");
+  const rate = body.rate !== undefined ? round2(num(body.rate, -1)) : existing.rate;
+  if (!(rate > 0)) throw httpError(400, "Set a nightly rate above zero.");
+  const capacity = body.capacity !== undefined ? Math.floor(num(body.capacity, 0)) : existing.capacity ?? 2;
+  if (capacity < 1 || capacity > 20) throw httpError(400, "A room sleeps between 1 and 20 guests.");
+  const type = body.type !== undefined ? String(body.type).trim() || "Standard" : existing.type || "Standard";
+  const floor = body.floor !== undefined ? String(body.floor).trim() : existing.floor || "";
+  return { name, rate, capacity, type, floor };
+}
+
+function assertRoomName(db, business, name, exceptId) {
+  if (db.rooms.some((r) => r.businessId === business.id && r.id !== exceptId && r.name.toLowerCase() === name.toLowerCase())) {
+    throw httpError(409, `There is already a room called "${name}".`);
+  }
+}
+
+route("GET", "/api/rooms", (ctx) => {
+  const { business } = requireBusiness(ctx);
+  requireModule(business, "rooms");
+  return ok(ctx.db.rooms.filter((r) => r.businessId === business.id).sort(byName).map((r) => roomRow(ctx.db, r)));
+});
+
+route("POST", "/api/rooms", (ctx) => {
+  const { business } = requireBusiness(ctx, MGMT);
+  requireModule(business, "rooms");
+  const data = readRoom(ctx.body);
+  assertRoomName(ctx.db, business, data.name);
+  const r = { id: uid(), businessId: business.id, ...data, housekeeping: "CLEAN", createdAt: new Date().toISOString() };
+  ctx.db.rooms.push(r);
+  return ok(roomRow(ctx.db, r), `Room ${r.name} added.`);
+});
+
+route("PATCH", "/api/rooms/:id", (ctx) => {
+  const { business } = requireBusiness(ctx, MGMT);
+  requireModule(business, "rooms");
+  const r = ctx.db.rooms.find((x) => x.id === ctx.params.id && x.businessId === business.id);
+  if (!r) throw httpError(404, "Room not found.");
+  const data = readRoom(ctx.body, r);
+  assertRoomName(ctx.db, business, data.name, r.id);
+  Object.assign(r, data);
+  ctx.db.bookings.filter((b) => b.roomId === r.id && ACTIVE.includes(b.status)).forEach((b) => {
+    b.roomName = r.name;
+  });
+  return ok(roomRow(ctx.db, r), "Room saved.");
+});
+
+route("PATCH", "/api/rooms/:id/housekeeping", (ctx) => {
+  const { business } = requireBusiness(ctx);
+  requireModule(business, "rooms");
+  const r = ctx.db.rooms.find((x) => x.id === ctx.params.id && x.businessId === business.id);
+  if (!r) throw httpError(404, "Room not found.");
+  const status = ctx.body.status;
+  if (!HOUSEKEEPING.includes(status)) throw httpError(400, "Unknown room status.");
+  if (status === "OUT_OF_ORDER" && ctx.db.bookings.some((b) => b.roomId === r.id && b.status === "CHECKED_IN")) {
+    throw httpError(400, `A guest is staying in Room ${r.name}. Move them out first.`);
+  }
+  r.housekeeping = status;
+  const label = { CLEAN: "is clean", DIRTY: "needs cleaning", OUT_OF_ORDER: "is out of order" }[status];
+  return ok(roomRow(ctx.db, r), `Room ${r.name} ${label}.`);
+});
+
+route("DELETE", "/api/rooms/:id", (ctx) => {
+  const { business } = requireBusiness(ctx, MGMT);
+  requireModule(business, "rooms");
+  const r = ctx.db.rooms.find((x) => x.id === ctx.params.id && x.businessId === business.id);
+  if (!r) throw httpError(404, "Room not found.");
+  if (ctx.db.bookings.some((b) => b.roomId === r.id && ACTIVE.includes(b.status))) {
+    throw httpError(400, `Room ${r.name} has current or upcoming bookings. Move or cancel them first.`);
+  }
+  ctx.db.rooms = ctx.db.rooms.filter((x) => x.id !== r.id);
+  ctx.db.bookings.forEach((b) => {
+    if (b.roomId === r.id) b.roomId = null;
+  });
+  return ok(null, `Room ${r.name} removed.`);
+});
+
+route("GET", "/api/bookings", (ctx) => {
+  const { business } = requireBusiness(ctx);
+  requireModule(business, "bookings");
+  const t = todayKey();
+  const mine = ctx.db.bookings.filter((b) => b.businessId === business.id);
+  const byIn = (a, b) => (a.checkIn < b.checkIn ? -1 : a.checkIn > b.checkIn ? 1 : a.number - b.number);
+  const byOut = (a, b) => (a.checkOut < b.checkOut ? -1 : 1);
+  const views = {
+    arrivals: () => mine.filter((b) => b.status === "RESERVED" && b.checkIn <= t).sort(byIn),
+    inhouse: () => mine.filter((b) => b.status === "CHECKED_IN").sort(byOut),
+    departures: () => mine.filter((b) => b.status === "CHECKED_IN" && b.checkOut <= t).sort(byOut),
+    upcoming: () => mine.filter((b) => b.status === "RESERVED" && b.checkIn > t).sort(byIn),
+    past: () =>
+      mine
+        .filter((b) => !ACTIVE.includes(b.status))
+        .sort((a, b) => new Date(b.checkedOutAt || b.cancelledAt) - new Date(a.checkedOutAt || a.cancelledAt))
+        .slice(0, 200),
+  };
+  const list = (views[ctx.query.view] || (() => mine.filter((b) => ACTIVE.includes(b.status)).sort(byIn)))();
+  return ok(list.map((b) => bookingSummary(ctx.db, b)));
+});
+
+// Rooms down the side, days across: what's booked when.
+route("GET", "/api/bookings/calendar", (ctx) => {
+  const { business } = requireBusiness(ctx);
+  requireModule(business, "bookings");
+  const from = isDay(ctx.query.from) ? ctx.query.from : todayKey();
+  const days = Math.min(Math.max(Math.floor(num(ctx.query.days, 14)), 1), 62);
+  const to = fromDayNum(dayNum(from) + days);
+  return ok({
+    from,
+    days,
+    rooms: ctx.db.rooms.filter((r) => r.businessId === business.id).sort(byName).map((r) => ({ id: r.id, name: r.name, type: r.type, housekeeping: r.housekeeping })),
+    bookings: ctx.db.bookings
+      .filter((b) => b.businessId === business.id && b.status !== "CANCELLED" && b.checkIn < to && from < b.checkOut)
+      .map((b) => bookingSummary(ctx.db, b)),
+  });
+});
+
+route("POST", "/api/bookings", (ctx) => {
+  const { business, user } = requireBusiness(ctx);
+  requireModule(business, "bookings");
+  const b = ctx.body;
+  const room = ctx.db.rooms.find((r) => r.id === b.roomId && r.businessId === business.id);
+  if (!room) throw httpError(400, "Pick a room.");
+  const guestName = String(b.guestName || "").trim();
+  if (!guestName) throw httpError(400, "Enter the guest's name.");
+  readDates(b.checkIn, b.checkOut);
+  if (b.checkIn < todayKey()) throw httpError(400, "Arrival can't be in the past.");
+  const adults = Math.floor(num(b.adults, 1));
+  if (adults < 1) throw httpError(400, "At least one guest.");
+  if (adults > room.capacity) throw httpError(400, `Room ${room.name} sleeps ${room.capacity}.`);
+  const rate = b.rate === undefined || b.rate === "" ? room.rate : round2(num(b.rate, -1));
+  if (rate < 0) throw httpError(400, "The nightly rate can't be negative.");
+  if (room.housekeeping === "OUT_OF_ORDER") throw httpError(400, `Room ${room.name} is out of order.`);
+  assertRoomFree(ctx.db, room, b.checkIn, b.checkOut);
+  business.bookingCounter = (business.bookingCounter || 0) + 1;
+  const booking = {
+    id: uid(), businessId: business.id, number: business.bookingCounter, roomId: room.id, roomName: room.name,
+    guestName, guestPhone: String(b.guestPhone || "").trim(), guestIdNo: String(b.guestIdNo || "").trim(), adults,
+    checkIn: b.checkIn, checkOut: b.checkOut, rate, status: "RESERVED", note: String(b.note || "").trim(),
+    createdById: user.id, createdAt: new Date().toISOString(), checkedInAt: null, checkedOutAt: null, cancelledAt: null, charges: [],
+  };
+  ctx.db.bookings.push(booking);
+  if (b.checkInNow) checkIn(ctx, business, user, booking);
+  return ok(bookingDetail(ctx.db, booking), b.checkInNow ? `${guestName} checked in to Room ${room.name}.` : `Booking #${booking.number} saved for ${guestName}.`);
+});
+
+route("GET", "/api/bookings/:id", (ctx) => {
+  const { business } = requireBusiness(ctx);
+  requireModule(business, "bookings");
+  return ok(bookingDetail(ctx.db, findBooking(ctx, business)));
+});
+
+route("PATCH", "/api/bookings/:id", (ctx) => {
+  const { business } = requireBusiness(ctx);
+  requireModule(business, "bookings");
+  const bk = findBooking(ctx, business, ACTIVE);
+  const b = ctx.body;
+  const reserved = bk.status === "RESERVED";
+  if (!reserved && ((b.roomId && b.roomId !== bk.roomId) || (b.checkIn && b.checkIn !== bk.checkIn) || (b.rate !== undefined && Number(b.rate) !== bk.rate))) {
+    throw httpError(400, "The guest is checked in: only the departure date can change.");
+  }
+  const roomId = b.roomId || bk.roomId;
+  const room = ctx.db.rooms.find((r) => r.id === roomId && r.businessId === business.id);
+  if (!room) throw httpError(400, "Pick a room.");
+  const checkInDate = b.checkIn || bk.checkIn;
+  const checkOutDate = b.checkOut || bk.checkOut;
+  const nights = readDates(checkInDate, checkOutDate);
+  if (reserved && b.checkIn && b.checkIn !== bk.checkIn && b.checkIn < todayKey()) throw httpError(400, "Arrival can't be in the past.");
+  const adults = b.adults !== undefined ? Math.floor(num(b.adults, 0)) : bk.adults;
+  if (adults < 1) throw httpError(400, "At least one guest.");
+  if (adults > room.capacity) throw httpError(400, `Room ${room.name} sleeps ${room.capacity}.`);
+  if (b.guestName !== undefined && !String(b.guestName).trim()) throw httpError(400, "Enter the guest's name.");
+  assertRoomFree(ctx.db, room, checkInDate, checkOutDate, bk.id);
+  const charge = roomChargeOf(bk);
+  if (charge && nights < charge.paidQty) throw httpError(400, `${charge.paidQty} nights are already paid.`);
+  if (reserved && room.housekeeping === "OUT_OF_ORDER" && room.id !== bk.roomId) throw httpError(400, `Room ${room.name} is out of order.`);
+  if (reserved && b.rate !== undefined && b.rate !== "") {
+    const rate = round2(num(b.rate, -1));
+    if (rate < 0) throw httpError(400, "The nightly rate can't be negative.");
+    bk.rate = rate;
+  }
+  Object.assign(bk, { roomId: room.id, roomName: room.name, checkIn: checkInDate, checkOut: checkOutDate, adults });
+  ["guestName", "guestPhone", "guestIdNo", "note"].forEach((k) => {
+    if (b[k] !== undefined) bk[k] = String(b[k]).trim();
+  });
+  if (charge) charge.qty = nights;
+  return ok(bookingDetail(ctx.db, bk), "Booking saved.");
+});
+
+route("POST", "/api/bookings/:id/check-in", (ctx) => {
+  const { business, user } = requireBusiness(ctx);
+  requireModule(business, "bookings");
+  const b = findBooking(ctx, business, ["RESERVED"]);
+  checkIn(ctx, business, user, b);
+  return ok(bookingDetail(ctx.db, b), `${b.guestName} checked in to Room ${b.roomName}.`);
+});
+
+route("POST", "/api/bookings/:id/cancel", (ctx) => {
+  const { business } = requireBusiness(ctx);
+  requireModule(business, "bookings");
+  const b = findBooking(ctx, business, ["RESERVED"]);
+  b.status = "CANCELLED";
+  b.cancelledAt = new Date().toISOString();
+  b.note = [b.note, String(ctx.body.reason || "").trim()].filter(Boolean).join(" · ");
+  return ok(bookingDetail(ctx.db, b), `Booking #${b.number} cancelled.`);
+});
+
+// Post drinks, meals or a custom charge (laundry, minibar) to a checked-in guest's bill.
+route("POST", "/api/bookings/:id/charges", (ctx) => {
+  const { business, user } = requireBusiness(ctx);
+  requireModule(business, "bookings");
+  const b = ctx.db.bookings.find((x) => x.id === ctx.params.id && x.businessId === business.id);
+  if (!b) throw httpError(404, "Booking not found.");
+  if (b.status !== "CHECKED_IN") throw httpError(400, "Charges can only go on a guest who is checked in.");
+  const now = new Date().toISOString();
+  const added = [];
+  if (Array.isArray(ctx.body.items)) {
+    if (ctx.body.items.length === 0) throw httpError(400, "Nothing to charge.");
+    const rules = activeRules(ctx.db, business);
+    ctx.body.items.forEach((i) => {
+      const p = ctx.db.products.find((x) => x.id === i.productId && x.businessId === business.id && x.active);
+      if (!p) throw httpError(400, "A product you picked no longer exists.");
+      const qty = Math.floor(num(i.qty, 1));
+      if (qty < 1) throw httpError(400, `Quantity for ${p.name} must be at least 1.`);
+      takeStock(ctx, { business, user, product: p, qty, note: `Room ${b.roomName} (booking #${b.number})` });
+      added.push({ id: uid(), kind: "ITEM", productId: p.id, description: p.name, unitPrice: priceFor(p, rules).price, qty, paidQty: 0, addedById: user.id, createdAt: now });
+    });
+  } else {
+    const description = String(ctx.body.description || "").trim();
+    if (!description) throw httpError(400, "Describe the charge, like Laundry.");
+    const amount = round2(num(ctx.body.amount, 0));
+    if (!(amount > 0)) throw httpError(400, "Enter an amount above zero.");
+    const qty = Math.floor(num(ctx.body.qty, 1));
+    if (qty < 1) throw httpError(400, "Quantity must be at least 1.");
+    added.push({ id: uid(), kind: "OTHER", productId: null, description, unitPrice: amount, qty, paidQty: 0, addedById: user.id, createdAt: now });
+  }
+  b.charges.push(...added);
+  const total = round2(added.reduce((a, c) => a + c.unitPrice * c.qty, 0));
+  return ok(bookingDetail(ctx.db, b), `${added.length === 1 ? added[0].description : `${added.length} items`} charged to Room ${b.roomName} (${total.toFixed(2)}).`);
+});
+
+route("DELETE", "/api/bookings/:id/charges/:chargeId", (ctx) => {
+  const { business, user } = requireBusiness(ctx, MGMT);
+  requireModule(business, "bookings");
+  const b = findBooking(ctx, business, ["CHECKED_IN"]);
+  const c = b.charges.find((x) => x.id === ctx.params.chargeId);
+  if (!c) throw httpError(404, "That charge isn't on this bill.");
+  if (c.kind === "ROOM") throw httpError(400, "Change the departure date to change room nights.");
+  if (c.paidQty > 0) throw httpError(400, "This charge is already paid. Refund the receipt instead.");
+  const p = c.productId ? ctx.db.products.find((x) => x.id === c.productId) : null;
+  returnStock(ctx, { business, user, product: p, qty: c.qty, note: `Removed from room ${b.roomName}` });
+  b.charges = b.charges.filter((x) => x.id !== c.id);
+  return ok(bookingDetail(ctx.db, b), `${c.description} removed.`);
+});
+
+// Settles everything on the bill so far: one sale, split payments allowed.
+route("POST", "/api/bookings/:id/pay", (ctx) => {
+  const { business, user } = requireBusiness(ctx);
+  requireModule(business, "bookings");
+  const b = findBooking(ctx, business, ["CHECKED_IN"]);
+  const unpaid = b.charges.filter((c) => c.qty > c.paidQty);
+  if (unpaid.length === 0) throw httpError(400, "Nothing is due on this bill.");
+  const lines = unpaid.map((c) => {
+    const p = c.productId ? ctx.db.products.find((x) => x.id === c.productId) : null;
+    const name = c.kind === "ROOM" ? `${c.description} · ${c.qty - c.paidQty} night${c.qty - c.paidQty === 1 ? "" : "s"}` : c.description;
+    return { productId: c.productId, name, unitPrice: c.unitPrice, unitCost: p?.cost || 0, qty: c.qty - c.paidQty };
+  });
+  const sale = createSale(ctx, {
+    business, user, lines, discount: ctx.body.discount, payments: ctx.body.payments,
+    customerName: `${b.guestName} · Room ${b.roomName}`, bookingId: b.id,
+  });
+  unpaid.forEach((c) => {
+    c.paidQty = c.qty;
+  });
+  return ok({ booking: bookingDetail(ctx.db, b), sale: saleDetail(ctx.db, sale) }, `Bill settled · receipt #${sale.receiptNo}.`);
+});
+
+route("POST", "/api/bookings/:id/check-out", (ctx) => {
+  const { business, user } = requireBusiness(ctx);
+  requireModule(business, "bookings");
+  const b = findBooking(ctx, business, ["CHECKED_IN"]);
+  const { balance } = bookingSummary(ctx.db, b);
+  if (balance > 0) throw httpError(400, `Settle the bill first: ${balance.toFixed(2)} is still due.`);
+  b.status = "CHECKED_OUT";
+  b.checkedOutAt = new Date().toISOString();
+  b.checkedOutById = user.id;
+  const room = ctx.db.rooms.find((r) => r.id === b.roomId);
+  if (room && room.housekeeping === "CLEAN") room.housekeeping = "DIRTY";
+  return ok(bookingDetail(ctx.db, b), `${b.guestName} checked out of Room ${b.roomName}. The room is marked for cleaning.`);
+});
+
 // The kitchen screen: one ticket per order and send round, oldest first.
 route("GET", "/api/kitchen", (ctx) => {
   const { business } = requireBusiness(ctx);
@@ -1508,6 +1896,20 @@ route("GET", "/api/dashboard", (ctx) => {
             due: round2(open.reduce((a, o) => a + o.due, 0)),
             cooking: open.reduce((a, o) => a + o.cookingCount, 0),
             ready: open.reduce((a, o) => a + o.readyCount, 0),
+          };
+        })()
+      : null,
+    hotel: business.modules.includes("rooms")
+      ? (() => {
+          const t = todayKey();
+          const rooms = ctx.db.rooms.filter((r) => r.businessId === business.id);
+          const bks = ctx.db.bookings.filter((b) => b.businessId === business.id);
+          return {
+            rooms: rooms.length,
+            occupied: bks.filter((b) => b.status === "CHECKED_IN").length,
+            arrivals: bks.filter((b) => b.status === "RESERVED" && b.checkIn <= t).length,
+            departures: bks.filter((b) => b.status === "CHECKED_IN" && b.checkOut <= t).length,
+            dirty: rooms.filter((r) => r.housekeeping === "DIRTY").length,
           };
         })()
       : null,
