@@ -1,4 +1,4 @@
-// Demo data: owner demo@wbtpos.com / demo1234, cashier cashier@wbtpos.com / demo1234.
+// Demo data (Demo Mart, Lounge, Bistro and Inn): owner demo@wbtpos.com / demo1234, cashier cashier@wbtpos.com / demo1234.
 // Safe to re-run: each demo business is created only if it isn't there yet.
 import { config } from "dotenv";
 import bcrypt from "bcrypt";
@@ -25,6 +25,8 @@ async function main() {
   else await seedLounge(owner, cashier);
   if (await has("Demo Bistro")) console.log("Demo Bistro already present, skipping.");
   else await seedBistro(owner, cashier);
+  if (await has("Demo Inn")) console.log("Demo Inn already present, skipping.");
+  else await seedInn(owner, cashier);
 }
 
 async function seedMart(owner, cashier) {
@@ -320,6 +322,102 @@ async function seedBistro(owner, cashier) {
     },
   });
   console.log(`Seeded Demo Bistro with ${products.length} menu items, ${Object.keys(tables).length} tables and two orders in progress.`);
+}
+
+// Dates are calendar days around today, so the demo always has guests in house and arriving.
+function dayFromToday(offset) {
+  const d = new Date();
+  d.setDate(d.getDate() + offset);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+async function seedInn(owner, cashier) {
+  const business = await prisma.business.create({
+    data: {
+      name: "Demo Inn",
+      type: "HOTEL",
+      phone: "0700000003",
+      address: "Nyali, Mombasa",
+      receiptFooter: "Karibu tena! We hope you enjoyed your stay.",
+      modules: ["sales", "products", "inventory", "suppliers", "staff", "reports", "rooms", "bookings"],
+      setupStep: "done",
+      setupCompleted: true,
+      bookingCounter: 4,
+      ownerId: owner.id,
+      memberships: {
+        create: [
+          { userId: owner.id, role: "OWNER" },
+          { userId: cashier.id, role: "CASHIER" },
+        ],
+      },
+    },
+  });
+  const bid = business.id;
+  const cats = {};
+  for (const name of ["Restaurant", "Bar", "Laundry", "Services"]) {
+    cats[name] = (await prisma.category.create({ data: { businessId: bid, name } })).id;
+  }
+  const menu = [
+    ["Breakfast buffet", "Restaurant", 1200, 500, false, "plate"],
+    ["Club sandwich", "Restaurant", 900, 350, false, "plate"],
+    ["Tusker Lager 500ml", "Bar", 350, 190, true, "bottle"],
+    ["Soda 300ml", "Bar", 150, 45, true, "pcs"],
+    ["Laundry (per item)", "Laundry", 200, 50, false, "pcs"],
+    ["Airport transfer", "Services", 3000, 1500, false, "trip"],
+  ];
+  const products = [];
+  for (const [name, cat, price, cost, trackStock, unit] of menu) {
+    products.push(
+      await prisma.product.create({
+        data: {
+          businessId: bid, categoryId: cats[cat], name, price, cost, unit, trackStock,
+          stockQty: trackStock ? 48 : 0, reorderLevel: trackStock ? 12 : 0,
+        },
+      }),
+    );
+  }
+  const rooms = {};
+  const roomList = [
+    ["101", "Standard", 4500, 2, "1"], ["102", "Standard", 4500, 2, "1"], ["103", "Standard", 4500, 2, "1"], ["104", "Standard", 4500, 2, "1"],
+    ["201", "Deluxe", 7500, 3, "2"], ["202", "Deluxe", 7500, 3, "2"], ["203", "Deluxe", 7500, 3, "2"], ["301", "Suite", 12000, 4, "3"],
+  ];
+  for (const [name, type, rate, capacity, floor] of roomList) {
+    const housekeeping = name === "104" ? "DIRTY" : name === "203" ? "OUT_OF_ORDER" : "CLEAN";
+    rooms[name] = await prisma.room.create({ data: { businessId: bid, name, type, rate, capacity, floor, housekeeping } });
+  }
+
+  const itemCharge = async (idx, qty) => {
+    const p = products[idx];
+    if (p.trackStock) {
+      await prisma.product.update({ where: { id: p.id }, data: { stockQty: { decrement: qty } } });
+      await prisma.stockMovement.create({ data: { businessId: bid, productId: p.id, userId: cashier.id, type: "SALE", qty: -qty, note: "Room charge" } });
+    }
+    return { kind: "ITEM", productId: p.id, description: p.name, unitPrice: p.price, qty, addedById: cashier.id };
+  };
+  // [number, room, guest, phone, adults, arrival offset, departure offset, status, extra charges, note]
+  const stays = [
+    [1, "102", "Amina Hassan", "0722123456", 2, -1, 2, "CHECKED_IN", [[0, 2], [2, 3]], ""],
+    [2, "103", "David Kim", "0733987654", 1, -2, 0, "CHECKED_IN", [[5, 1]], ""],
+    [3, "201", "Peter Otieno", "0711222333", 2, 0, 2, "RESERVED", [], ""],
+    [4, "301", "Grace Mwangi", "0700555666", 3, 3, 7, "RESERVED", [], "Anniversary: flowers in the room"],
+  ];
+  for (const [number, roomName, guestName, guestPhone, adults, inOff, outOff, status, extras, note] of stays) {
+    const room = rooms[roomName];
+    const charges = [];
+    if (status === "CHECKED_IN") {
+      charges.push({ kind: "ROOM", description: `Room ${room.name}`, unitPrice: room.rate, qty: outOff - inOff, addedById: cashier.id });
+      for (const [idx, qty] of extras) charges.push(await itemCharge(idx, qty));
+    }
+    await prisma.booking.create({
+      data: {
+        businessId: bid, number, roomId: room.id, roomName: room.name, guestName, guestPhone, adults,
+        checkIn: dayFromToday(inOff), checkOut: dayFromToday(outOff), rate: room.rate, status, note,
+        createdById: cashier.id, checkedInAt: status === "CHECKED_IN" ? new Date() : null,
+        charges: { create: charges },
+      },
+    });
+  }
+  console.log(`Seeded Demo Inn with ${roomList.length} rooms, two guests in house and two reservations.`);
 }
 
 main()
