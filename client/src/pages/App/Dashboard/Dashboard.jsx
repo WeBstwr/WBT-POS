@@ -10,6 +10,7 @@ import { api } from "../../../utils/api.js";
 import { useAsync } from "../../../utils/useAsync.js";
 import { dateTime, money, number } from "../../../utils/format.js";
 import { PAYMENT_METHODS } from "../../../config/businessTypes.js";
+import "../../../components/ProductPicker/productPicker.css";
 import "./dashboard.css";
 
 function greeting() {
@@ -83,11 +84,26 @@ export default function Dashboard() {
             </div>
           )}
 
+          {data.happyHourNow?.length > 0 && (
+            <div className="hh-banner">
+              <Icon name="clock" />
+              {data.happyHourNow.map((h) => (
+                <span key={h.name}><strong>{h.name}</strong> is on · {h.percentOff}% off {h.startTime === h.endTime ? "all day" : `until ${h.endTime}`}</span>
+              ))}
+            </div>
+          )}
+
           <div className="grid grid-4">
             <StatTile icon="wallet" label="Revenue today" value={money(data.today.revenue, cur)} delta={delta} deltaLabel="vs yesterday" />
             <StatTile icon="receipt" label="Sales today" value={number(data.today.sales)} />
             <StatTile icon="chart" label="Average sale" value={money(data.today.avgSale, cur)} />
-            <StatTile icon="package" label="Items sold" value={number(data.today.items)} />
+            {data.openTabs ? (
+              <Link to="/app/tabs" className="tile-link">
+                <StatTile icon="glass" label={`Open tabs · ${data.openTabs.count}`} value={money(data.openTabs.total, cur)} />
+              </Link>
+            ) : (
+              <StatTile icon="package" label="Items sold" value={number(data.today.items)} />
+            )}
           </div>
 
           <div className="dash-grid">

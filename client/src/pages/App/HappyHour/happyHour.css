@@ -1,0 +1,5 @@
+.hh-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(28rem, 1fr)); gap: 1.6rem; }
+.hh-card { display: flex; flex-direction: column; gap: 0.6rem; padding: 2rem; border-top: 4px solid var(--border-strong); }
+.hh-card.live { border-top-color: var(--accent); }
+.hh-card.paused { opacity: 0.65; }
+.hh-off { font-family: var(--font-head); font-weight: 600; font-size: 3rem; color: var(--ink); line-height: 1.1; }

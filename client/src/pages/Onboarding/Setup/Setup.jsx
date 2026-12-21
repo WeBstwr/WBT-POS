@@ -6,6 +6,7 @@ import useBusinessStore from "../../../store/businessStore.js";
 import { api } from "../../../utils/api.js";
 import { useAsync } from "../../../utils/useAsync.js";
 import { money } from "../../../utils/format.js";
+import { RuleForm, daysLabel, hoursLabel } from "../../App/HappyHour/HappyHour.jsx";
 import { toast } from "../../../store/toastStore.js";
 import { CURRENCIES, MODULES, SETUP_STEPS, typeInfo } from "../../../config/businessTypes.js";
 import "../onboarding.css";
@@ -13,7 +14,7 @@ import "../onboarding.css";
 export default function Setup() {
   const navigate = useNavigate();
   const { business, updateBusiness } = useBusinessStore();
-  const steps = SETUP_STEPS.filter((s) => s.key !== "staff" || business.modules.includes("staff"));
+  const steps = SETUP_STEPS.filter((s) => !s.module || business.modules.includes(s.module));
   const initial = steps.some((s) => s.key === business.setupStep) ? business.setupStep : steps[0].key;
   const [current, setCurrent] = useState(initial);
   const idx = steps.findIndex((s) => s.key === current);
@@ -73,6 +74,7 @@ export default function Setup() {
             {current === "modules" && <ModulesStep {...props} />}
             {current === "categories" && <CategoriesStep {...props} />}
             {current === "products" && <ProductsStep {...props} />}
+            {current === "happyHour" && <HappyHourStep {...props} />}
             {current === "staff" && <StaffStep {...props} />}
             {current === "done" && <DoneStep {...props} finish={finish} />}
           </section>
@@ -393,6 +395,39 @@ function ProductsStep({ business, next, back }) {
         <button type="button" className="btn btn-ghost" onClick={back}><Icon name="arrowLeft" /> Back</button>
         <button type="button" className="btn btn-primary" onClick={next}>
           {products?.length ? "Continue" : "Skip for now"} <Icon name="arrowRight" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function HappyHourStep({ next, back }) {
+  const { data: rules, reload } = useAsync(() => api("/api/happy-hours"), []);
+  const [formKey, setFormKey] = useState(0);
+  return (
+    <div>
+      <h2>Happy hour</h2>
+      <p className="lead">
+        Set a time when drinks are cheaper. Prices on the register and on tabs switch automatically, so nobody
+        has to remember. We've filled in a common one: change it or skip.
+      </p>
+      <RuleForm key={formKey} rule={{}} formId="hh-setup" onSaved={() => { reload(); setFormKey((k) => k + 1); }} />
+      <div className="row" style={{ marginTop: "1.6rem" }}>
+        <button className="btn" form="hh-setup"><Icon name="plus" /> Save happy hour</button>
+      </div>
+      {rules?.length > 0 && (
+        <div className="added-list">
+          {rules.map((r) => (
+            <span key={r.id} className="badge badge-warning" style={{ fontSize: "1.3rem", padding: "0.4rem 1.2rem" }}>
+              {r.name} · {r.percentOff}% · {daysLabel(r.days)} {hoursLabel(r)}
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="wizard-actions">
+        <button type="button" className="btn btn-ghost" onClick={back}><Icon name="arrowLeft" /> Back</button>
+        <button type="button" className="btn btn-primary" onClick={next}>
+          {rules?.length ? "Continue" : "Skip for now"} <Icon name="arrowRight" />
         </button>
       </div>
     </div>

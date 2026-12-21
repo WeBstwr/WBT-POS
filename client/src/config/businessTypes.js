@@ -8,8 +8,8 @@ export const MODULES = {
   suppliers: { label: "Suppliers", description: "Who you buy from, linked to restocks.", core: true },
   staff: { label: "Staff accounts", description: "Logins for managers and cashiers.", core: true },
   reports: { label: "Reports", description: "Revenue, best sellers, payment methods.", core: true },
-  tabs: { label: "Open tabs", description: "Run a customer's bill and close it later.", comingSoon: true, phase: 2 },
-  happyHour: { label: "Happy hour pricing", description: "Time-based price changes.", comingSoon: true, phase: 2 },
+  tabs: { label: "Open tabs", description: "Run a customer's bill through the night and close it later." },
+  happyHour: { label: "Happy hour pricing", description: "Automatic discounts on set days and times." },
   tables: { label: "Tables", description: "Floor plan and orders per table.", comingSoon: true, phase: 3 },
   kitchen: { label: "Kitchen orders", description: "Send orders to the kitchen screen.", comingSoon: true, phase: 3 },
   rooms: { label: "Rooms", description: "Room list, rates and status.", comingSoon: true, phase: 4 },
@@ -32,8 +32,8 @@ export const BUSINESS_TYPES = {
     label: "Club / Bar",
     icon: "glass",
     tagline: "Bars, lounges, night clubs, pubs.",
-    modules: [...CORE],
-    extraModules: ["tabs", "happyHour"],
+    modules: [...CORE, "tabs", "happyHour"],
+    extraModules: [],
     categories: ["Beer", "Spirits", "Wine", "Soft drinks", "Snacks"],
     units: ["bottle", "tot", "glass", "pcs"],
   },
@@ -65,7 +65,8 @@ export const SETUP_STEPS = [
   { key: "modules", label: "Modules" },
   { key: "categories", label: "Categories" },
   { key: "products", label: "First products" },
-  { key: "staff", label: "Staff" },
+  { key: "happyHour", label: "Happy hour", module: "happyHour" },
+  { key: "staff", label: "Staff", module: "staff" },
   { key: "done", label: "Done" },
 ];
 
@@ -74,6 +75,8 @@ export const ROLES = {
   MANAGER: "Manager",
   CASHIER: "Cashier",
 };
+
+export const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export const PAYMENT_METHODS = {
   CASH: "Cash",

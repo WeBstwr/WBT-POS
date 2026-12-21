@@ -1,0 +1,19 @@
+.tab-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(24rem, 1fr)); gap: 1.6rem; }
+.tab-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 2rem;
+  text-align: left;
+  cursor: pointer;
+  border-top: 4px solid var(--primary);
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+.tab-card:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
+.tab-card h3 { font-size: 1.9rem; }
+.tab-total { font-family: var(--font-head); font-weight: 600; font-size: 2.6rem; color: var(--ink); margin-top: 0.6rem; }
+
+.tab-head { display: flex; align-items: center; gap: 1.6rem; flex-wrap: wrap; }
+.tab-head > div { flex: 1; }
+.tab-head h2 { font-size: 2.4rem; }
+.qty-num { min-width: 3.2rem; text-align: center; font-weight: 700; }

@@ -18,6 +18,9 @@ import Suppliers from "./pages/App/Suppliers/Suppliers.jsx";
 import Staff from "./pages/App/Staff/Staff.jsx";
 import Reports from "./pages/App/Reports/Reports.jsx";
 import Settings from "./pages/App/Settings/Settings.jsx";
+import Tabs from "./pages/App/Tabs/Tabs.jsx";
+import TabDetail from "./pages/App/Tabs/TabDetail.jsx";
+import HappyHour from "./pages/App/HappyHour/HappyHour.jsx";
 
 const MGMT = ["OWNER", "MANAGER"];
 
@@ -39,6 +42,9 @@ function App() {
             <Route path="/app" element={<AppLayout />}>
               <Route index element={<Dashboard />} />
               <Route path="sell" element={<Gate module="sales"><Sell /></Gate>} />
+              <Route path="tabs" element={<Gate module="tabs"><Tabs /></Gate>} />
+              <Route path="tabs/:id" element={<Gate module="tabs"><TabDetail /></Gate>} />
+              <Route path="happy-hour" element={<Gate roles={MGMT} module="happyHour"><HappyHour /></Gate>} />
               <Route path="sales" element={<Gate module="sales"><Sales /></Gate>} />
               <Route path="products" element={<Gate roles={MGMT} module="products"><Products /></Gate>} />
               <Route path="inventory" element={<Gate roles={MGMT} module="inventory"><Inventory /></Gate>} />
