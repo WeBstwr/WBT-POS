@@ -8,8 +8,8 @@ export const MODULES = {
   reports: {},
   tabs: {},
   happyHour: {},
-  tables: { comingSoon: true },
-  kitchen: { comingSoon: true },
+  tables: {},
+  kitchen: { requires: "tables" },
   rooms: { comingSoon: true },
   bookings: { comingSoon: true },
 };
@@ -19,13 +19,17 @@ const CORE = ["sales", "products", "inventory", "suppliers", "staff", "reports"]
 export const BUSINESS_TYPES = {
   SHOP: { modules: [...CORE] },
   CLUB: { modules: [...CORE, "tabs", "happyHour"] },
-  RESTAURANT: { modules: [...CORE] },
+  RESTAURANT: { modules: [...CORE, "tables", "kitchen"] },
   HOTEL: { modules: [...CORE] },
 };
 
 export const REQUIRED_MODULES = Object.keys(MODULES).filter((k) => MODULES[k].required);
 
+// Drops unknown and coming-soon modules, and any whose required module isn't on (kitchen needs tables).
 export function cleanModules(list) {
-  const allowed = (Array.isArray(list) ? list : []).filter((m) => MODULES[m] && !MODULES[m].comingSoon);
+  const given = Array.isArray(list) ? list : [];
+  const allowed = given.filter(
+    (m) => MODULES[m] && !MODULES[m].comingSoon && (!MODULES[m].requires || given.includes(MODULES[m].requires)),
+  );
   return [...new Set([...REQUIRED_MODULES, ...allowed])];
 }

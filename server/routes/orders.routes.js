@@ -1,0 +1,20 @@
+import { Router } from "express";
+import verifyToken from "../middlewares/verifyToken.js";
+import requireBusiness from "../middlewares/requireBusiness.js";
+import requireModule from "../middlewares/requireModule.js";
+import { addItem, getOne, list, open, pay, send, setItem, setStatus, update, voidOrder } from "../controllers/orders.controllers.js";
+
+const router = Router();
+const anyone = [requireBusiness(), requireModule("tables")];
+router.use(verifyToken);
+router.get("/", anyone, list);
+router.post("/", anyone, open);
+router.get("/:id", anyone, getOne);
+router.patch("/:id", anyone, update);
+router.post("/:id/items", anyone, addItem);
+router.patch("/:id/items/:itemId", anyone, setItem);
+router.post("/:id/send", anyone, send);
+router.post("/:id/status", anyone, setStatus);
+router.post("/:id/pay", anyone, pay);
+router.post("/:id/void", requireBusiness("OWNER", "MANAGER"), requireModule("tables"), voidOrder);
+export default router;

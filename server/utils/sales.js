@@ -29,7 +29,7 @@ export function settle(total, payments) {
 }
 
 // Inside a transaction: takes the next receipt number and writes the sale. Stock is the caller's job.
-export async function insertSale(tx, { business, userId, lines, sums, payment, customerName }) {
+export async function insertSale(tx, { business, userId, lines, sums, payment, customerName, orderId = null }) {
   const { receiptCounter } = await tx.business.update({
     where: { id: business.id },
     data: { receiptCounter: { increment: 1 } },
@@ -47,6 +47,7 @@ export async function insertSale(tx, { business, userId, lines, sums, payment, c
       amountPaid: payment.paid,
       change: payment.change,
       customerName: str(customerName),
+      orderId,
       items: {
         create: lines.map((l) => ({
           productId: l.productId,

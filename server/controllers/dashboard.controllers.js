@@ -3,6 +3,7 @@ import { handle, ok, round2, startOfDay } from "../utils/http.js";
 import { SALE_INCLUDE, saleSummary } from "../utils/serialize.js";
 import { buildRecommendations } from "../utils/recommendations.js";
 import { isRuleActive, loadRules } from "../utils/pricing.js";
+import { openOrdersStats } from "./orders.controllers.js";
 
 async function openTabs(business) {
   if (!business.modules.includes("tabs")) return null;
@@ -64,6 +65,7 @@ export const overview = handle(async (req, res) => {
     alertCount: alerts.length,
     productCount,
     openTabs: await openTabs(business),
+    openOrders: await openOrdersStats(business),
     happyHourNow: rules
       .filter((r) => isRuleActive(r))
       .map((r) => ({ name: r.name, percentOff: r.percentOff, startTime: r.startTime, endTime: r.endTime })),
