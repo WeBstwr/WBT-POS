@@ -93,6 +93,16 @@ export default function Dashboard() {
             </div>
           )}
 
+          {data.hotel && data.hotel.arrivals + data.hotel.departures + data.hotel.dirty > 0 && (
+            <Link to="/app/bookings" className="hh-banner">
+              <Icon name="calendar" />
+              <span>
+                <strong>Today:</strong> {data.hotel.arrivals} arrival{data.hotel.arrivals === 1 ? "" : "s"} to check in ·{" "}
+                {data.hotel.departures} departure{data.hotel.departures === 1 ? "" : "s"} · {data.hotel.dirty} room{data.hotel.dirty === 1 ? "" : "s"} to clean
+              </span>
+            </Link>
+          )}
+
           {data.openOrders?.ready > 0 && (
             <Link to="/app/tables" className="hh-banner">
               <Icon name="flame" />
@@ -104,7 +114,11 @@ export default function Dashboard() {
             <StatTile icon="wallet" label="Revenue today" value={money(data.today.revenue, cur)} delta={delta} deltaLabel="vs yesterday" />
             <StatTile icon="receipt" label="Sales today" value={number(data.today.sales)} />
             <StatTile icon="chart" label="Average sale" value={money(data.today.avgSale, cur)} />
-            {data.openOrders ? (
+            {data.hotel ? (
+              <Link to="/app/rooms" className="tile-link">
+                <StatTile icon="bed" label="Rooms occupied" value={`${data.hotel.occupied} / ${data.hotel.rooms}`} />
+              </Link>
+            ) : data.openOrders ? (
               <Link to="/app/tables" className="tile-link">
                 <StatTile icon="table" label={`Open orders · ${data.openOrders.count}`} value={money(data.openOrders.due, cur)} />
               </Link>

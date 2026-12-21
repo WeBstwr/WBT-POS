@@ -143,7 +143,7 @@ export default function Reports() {
                 <thead><tr><th>#</th><th>Product</th><th className="right">Units sold</th><th className="right">Revenue</th></tr></thead>
                 <tbody>
                   {data.topProducts.map((p, i) => (
-                    <tr key={p.productId}><td className="muted">{i + 1}</td><td><strong>{p.name}</strong></td><td className="right num">{number(p.qty)}</td><td className="right num">{fmt(p.revenue)}</td></tr>
+                    <tr key={p.productId || p.name}><td className="muted">{i + 1}</td><td><strong>{p.name}</strong></td><td className="right num">{number(p.qty)}</td><td className="right num">{fmt(p.revenue)}</td></tr>
                   ))}
                 </tbody>
               </table>
