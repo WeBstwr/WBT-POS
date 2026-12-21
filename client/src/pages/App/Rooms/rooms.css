@@ -1,0 +1,81 @@
+@import "../Tables/tables.css";
+
+.room-summary { display: flex; flex-wrap: wrap; gap: 0.8rem 2.4rem; margin-bottom: 2rem; color: var(--muted); }
+.room-summary strong { color: var(--ink); font-size: 1.8rem; margin-right: 0.4rem; }
+
+.room-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(22rem, 1fr)); gap: 1.4rem; }
+.room-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  min-height: 15rem;
+  padding: 1.6rem 1.8rem;
+  cursor: pointer;
+  border-left: 5px solid var(--success);
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+.room-card:hover { transform: translateY(-2px); box-shadow: var(--shadow); }
+.room-card:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.room-card h3 { font-size: 2.2rem; }
+.room-card.occupied { border-left-color: var(--primary); }
+.room-card.leaving, .room-card.dirty { border-left-color: var(--accent); }
+.room-card.arriving { border-left-color: var(--info); }
+.room-card.ooo { border-left-color: var(--danger); background: var(--surface-2); cursor: default; }
+.room-guest { display: flex; flex-direction: column; margin-top: 0.4rem; }
+.room-actions { display: flex; gap: 0.6rem; flex-wrap: wrap; margin-top: auto; }
+.room-actions:empty { display: none; }
+
+.add-rooms { display: grid; grid-template-columns: 8rem 10rem 1fr 12rem 7rem auto; gap: 1rem; align-items: end; }
+@media (max-width: 900px) { .add-rooms { grid-template-columns: 1fr 1fr; } }
+
+/* bookings */
+.booking-head { display: flex; align-items: center; gap: 1.6rem; flex-wrap: wrap; margin-bottom: 2rem; }
+.booking-head > div:nth-child(2) { flex: 1; }
+.booking-head h1 { font-size: 2.6rem; }
+.booking-grid { display: grid; grid-template-columns: 1fr 36rem; gap: 2rem; align-items: start; }
+@media (max-width: 1000px) { .booking-grid { grid-template-columns: 1fr; } }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 0.8rem 1.6rem; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; font-weight: 600; }
+.folio-foot { padding: 1.6rem 2rem; border-top: 1px solid var(--border); background: var(--surface-2); }
+.stay-line { display: flex; gap: 1.2rem; align-items: center; flex-wrap: wrap; }
+.nights-pill { font-family: var(--font-head); font-weight: 700; background: var(--primary-soft); color: var(--primary); padding: 0.2rem 1rem; border-radius: 99rem; }
+
+.picked { display: flex; flex-direction: column; gap: 0.6rem; border-top: 1px solid var(--border); padding-top: 1.2rem; }
+.picked-row { display: grid; grid-template-columns: 1fr auto auto; gap: 1rem; align-items: center; }
+.picked-row .qty { grid-area: auto; }
+.charge-picker .product-grid { max-height: 34rem; overflow-y: auto; }
+
+/* calendar */
+.cal-wrap { overflow-x: auto; }
+.cal { display: grid; min-width: 90rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.cal-head, .cal-room { padding: 0.8rem 1rem; border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); font-size: 1.3rem; }
+.cal-head { text-align: center; color: var(--muted); background: var(--surface-2); }
+.cal-head.today { color: var(--primary); font-weight: 700; }
+.cal-room { font-weight: 700; background: var(--surface-2); position: sticky; left: 0; z-index: 1; }
+.cal-room small { display: block; font-weight: 400; color: var(--muted); }
+.cal-cell { border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); min-height: 4.4rem; cursor: pointer; }
+.cal-cell:hover { background: var(--primary-soft); }
+.cal-cell.past { background: var(--surface-2); cursor: default; }
+.cal-bar {
+  margin: 0.5rem 0.3rem;
+  padding: 0.4rem 0.8rem;
+  border-radius: var(--radius-sm);
+  font-size: 1.25rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  z-index: 2;
+  border: 0;
+  text-align: left;
+  font-family: inherit;
+}
+.cal-bar.RESERVED { background: var(--info-soft); color: var(--info); }
+.cal-bar.CHECKED_IN { background: var(--primary); color: #fff; }
+.cal-bar.CHECKED_OUT { background: var(--border); color: var(--muted); z-index: 1; }
+.cal-bar.CHECKED_IN { z-index: 3; }
+
+.room-actions .btn-ghost { color: var(--muted); font-weight: 500; padding-inline: 0; }
+.room-actions .btn-ghost:hover { color: var(--text); background: none; text-decoration: underline; }
