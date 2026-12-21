@@ -1,0 +1,232 @@
+// WBT POS database schema. Every tenant-owned table carries businessId.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum BusinessType {
+  SHOP
+  CLUB
+  RESTAURANT
+  HOTEL
+}
+
+enum Role {
+  OWNER
+  MANAGER
+  CASHIER
+}
+
+enum MovementType {
+  SALE
+  RESTOCK
+  ADJUSTMENT
+  REFUND
+}
+
+enum SaleStatus {
+  COMPLETED
+  REFUNDED
+}
+
+enum PaymentMethod {
+  CASH
+  MPESA
+  CARD
+}
+
+model User {
+  id        String   @id @default(uuid())
+  fullName  String
+  email     String   @unique
+  phone     String   @default("")
+  password  String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  ownedBusinesses Business[]      @relation("BusinessOwner")
+  memberships     Membership[]
+  sales           Sale[]
+  movements       StockMovement[]
+
+  @@map("users")
+}
+
+model Business {
+  id             String       @id @default(uuid())
+  name           String
+  type           BusinessType
+  currency       String       @default("KES")
+  taxRate        Decimal      @default(0) @db.Decimal(5, 2)
+  phone          String       @default("")
+  address        String       @default("")
+  receiptFooter  String       @default("Thank you for your business!")
+  modules        String[]
+  setupStep      String       @default("details")
+  setupCompleted Boolean      @default(false)
+  receiptCounter Int          @default(0)
+  ownerId        String
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  owner       User            @relation("BusinessOwner", fields: [ownerId], references: [id])
+  memberships Membership[]
+  categories  Category[]
+  products    Product[]
+  suppliers   Supplier[]
+  movements   StockMovement[]
+  sales       Sale[]
+
+  @@map("businesses")
+}
+
+model Membership {
+  id         String   @id @default(uuid())
+  userId     String
+  businessId String
+  role       Role
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, businessId])
+  @@index([businessId])
+  @@map("memberships")
+}
+
+model Category {
+  id         String   @id @default(uuid())
+  businessId String
+  name       String
+  createdAt  DateTime @default(now())
+
+  business Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  products Product[]
+
+  @@unique([businessId, name])
+  @@map("categories")
+}
+
+model Product {
+  id           String   @id @default(uuid())
+  businessId   String
+  categoryId   String?
+  name         String
+  sku          String   @default("")
+  barcode      String   @default("")
+  price        Decimal  @db.Decimal(12, 2)
+  cost         Decimal  @default(0) @db.Decimal(12, 2)
+  stockQty     Int      @default(0)
+  reorderLevel Int      @default(5)
+  unit         String   @default("pcs")
+  trackStock   Boolean  @default(true)
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  business  Business        @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  category  Category?       @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  movements StockMovement[]
+  saleItems SaleItem[]
+
+  @@index([businessId, active])
+  @@index([businessId, barcode])
+  @@map("products")
+}
+
+model Supplier {
+  id         String   @id @default(uuid())
+  businessId String
+  name       String
+  phone      String   @default("")
+  email      String   @default("")
+  notes      String   @default("")
+  createdAt  DateTime @default(now())
+
+  business  Business        @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  movements StockMovement[]
+
+  @@map("suppliers")
+}
+
+model StockMovement {
+  id         String       @id @default(uuid())
+  businessId String
+  productId  String
+  userId     String
+  type       MovementType
+  qty        Int
+  supplierId String?
+  note       String       @default("")
+  createdAt  DateTime     @default(now())
+
+  business Business  @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  product  Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user     User      @relation(fields: [userId], references: [id])
+  supplier Supplier? @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+
+  @@index([businessId, createdAt])
+  @@index([productId, type, createdAt])
+  @@map("stock_movements")
+}
+
+model Sale {
+  id           String     @id @default(uuid())
+  businessId   String
+  receiptNo    Int
+  cashierId    String
+  subtotal     Decimal    @db.Decimal(12, 2)
+  discount     Decimal    @default(0) @db.Decimal(12, 2)
+  tax          Decimal    @default(0) @db.Decimal(12, 2)
+  total        Decimal    @db.Decimal(12, 2)
+  amountPaid   Decimal    @db.Decimal(12, 2)
+  change       Decimal    @default(0) @db.Decimal(12, 2)
+  status       SaleStatus @default(COMPLETED)
+  customerName String     @default("")
+  createdAt    DateTime   @default(now())
+  refundedAt   DateTime?
+
+  business Business   @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  cashier  User       @relation(fields: [cashierId], references: [id])
+  items    SaleItem[]
+  payments Payment[]
+
+  @@unique([businessId, receiptNo])
+  @@index([businessId, createdAt])
+  @@map("sales")
+}
+
+model SaleItem {
+  id        String  @id @default(uuid())
+  saleId    String
+  productId String
+  name      String
+  unitPrice Decimal @db.Decimal(12, 2)
+  unitCost  Decimal @default(0) @db.Decimal(12, 2)
+  qty       Int
+  lineTotal Decimal @db.Decimal(12, 2)
+
+  sale    Sale    @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+
+  @@map("sale_items")
+}
+
+model Payment {
+  id        String        @id @default(uuid())
+  saleId    String
+  method    PaymentMethod
+  amount    Decimal       @db.Decimal(12, 2)
+  reference String        @default("")
+
+  sale Sale @relation(fields: [saleId], references: [id], onDelete: Cascade)
+
+  @@map("payments")
+}
