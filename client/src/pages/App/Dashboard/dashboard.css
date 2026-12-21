@@ -1,0 +1,48 @@
+.dash-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(42rem, 1fr)); gap: 1.6rem; align-items: start; }
+.card-head h3 { display: flex; align-items: center; gap: 0.8rem; }
+.card-head h3 svg { color: var(--accent); }
+
+.setup-card {
+  display: grid;
+  grid-template-columns: 26rem 1fr auto;
+  gap: 2.4rem;
+  align-items: center;
+  padding: 2rem 2.4rem;
+  border-left: 4px solid var(--accent);
+}
+.meter { height: 0.8rem; margin-top: 1rem; border-radius: 99rem; background: var(--accent-soft); overflow: hidden; }
+.meter span { display: block; height: 100%; border-radius: 99rem; background: var(--accent); }
+.checklist { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(22rem, 1fr)); gap: 0.8rem 2rem; }
+.checklist li { display: flex; align-items: center; gap: 0.8rem; font-weight: 600; font-size: 1.4rem; }
+.checklist li.done { color: var(--muted); text-decoration: line-through; }
+.check-dot {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+  flex-shrink: 0;
+}
+.check-dot svg { width: 1.2rem; height: 1.2rem; }
+.checklist li.done .check-dot { background: var(--success); border-color: var(--success); color: #fff; }
+
+.rec-list { list-style: none; }
+.rec-list li {
+  display: flex;
+  align-items: center;
+  gap: 1.2rem;
+  padding: 1.2rem 2rem;
+  border-bottom: 1px solid var(--border);
+}
+.rec-list li:last-child { border-bottom: none; }
+.rec-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+
+@media (max-width: 1100px) {
+  .setup-card { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .dash-grid { grid-template-columns: 1fr; }
+  .rec-list li { flex-wrap: wrap; }
+  .hide-sm { display: none; }
+}

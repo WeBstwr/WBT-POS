@@ -1,0 +1,5 @@
+.products-layout { display: grid; grid-template-columns: 1fr 30rem; gap: 1.6rem; align-items: start; }
+.warn-text { color: var(--warning); font-weight: 700; }
+@media (max-width: 1100px) {
+  .products-layout { grid-template-columns: 1fr; }
+}

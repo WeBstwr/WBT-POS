@@ -1,0 +1,7 @@
+.report-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(38rem, 1fr)); gap: 1.6rem; align-items: start; }
+.report-notes { display: flex; flex-wrap: wrap; gap: 0.8rem 2.4rem; margin-top: 2rem; padding-top: 1.6rem; border-top: 1px solid var(--border); font-size: 1.35rem; color: var(--muted); }
+.report-notes strong { color: var(--ink); margin-left: 0.4rem; }
+.refetching { opacity: 0.6; transition: opacity 0.2s; }
+@media (max-width: 560px) {
+  .report-grid { grid-template-columns: 1fr; }
+}
