@@ -3,6 +3,7 @@ import { handle, httpError, num, ok, round2, str } from "../utils/http.js";
 import { saleDetail } from "../utils/serialize.js";
 import { loadRules, priceFor } from "../utils/pricing.js";
 import { insertSale, settle, totals } from "../utils/sales.js";
+import { TxError as TabError, returnStock, takeStock } from "../utils/stock.js";
 
 // A cashier may take back only their own items, and only shortly after adding them.
 const CASHIER_EDIT_MINUTES = 10;
@@ -53,13 +54,6 @@ function tabDetail(t) {
   };
 }
 
-class TabError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
-
 // Runs fn inside a transaction holding a row lock on the tab, so adds, closes and voids
 // on the same tab happen one at a time.
 async function withOpenTab(req, fn) {
@@ -75,32 +69,6 @@ async function withOpenTab(req, fn) {
     if (e instanceof TabError) throw httpError(e.status, e.message);
     throw e;
   }
-}
-
-async function takeStock(tx, req, product, qty, note) {
-  if (!product.trackStock) return;
-  const r = await tx.product.updateMany({
-    where: { id: product.id, stockQty: { gte: qty } },
-    data: { stockQty: { decrement: qty } },
-  });
-  if (r.count === 0) {
-    const fresh = await tx.product.findUnique({ where: { id: product.id } });
-    throw new TabError(
-      400,
-      fresh.stockQty <= 0 ? `${product.name} is out of stock.` : `Only ${fresh.stockQty} ${product.unit} of ${product.name} left in stock.`,
-    );
-  }
-  await tx.stockMovement.create({
-    data: { businessId: req.business.id, productId: product.id, userId: req.user.id, type: "SALE", qty: -qty, note },
-  });
-}
-
-async function returnStock(tx, req, product, qty, note) {
-  if (!product || !product.trackStock || qty <= 0) return;
-  await tx.product.update({ where: { id: product.id }, data: { stockQty: { increment: qty } } });
-  await tx.stockMovement.create({
-    data: { businessId: req.business.id, productId: product.id, userId: req.user.id, type: "REFUND", qty, note },
-  });
 }
 
 const loadDetail = async (id) => tabDetail(await prisma.tab.findUnique({ where: { id }, include: TAB_INCLUDE }));
