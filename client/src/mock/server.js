@@ -1,6 +1,7 @@
 // Mock of the Express API. Same paths, same { success, message, data } contract.
 import { loadDb, saveDb, getSession, setSession, uid, round2 } from "./db.js";
 import { BUSINESS_TYPES, MODULES } from "../config/businessTypes.js";
+import { isRuleActive, priceFor } from "../utils/pricing.js";
 
 const LATENCY = 120;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -113,9 +114,16 @@ export function buildRecommendations(db, businessId) {
     .sort((a, b) => rank[a.status] - rank[b.status] || (a.daysLeft ?? 1e9) - (b.daysLeft ?? 1e9));
 }
 
+function activeRules(db, business) {
+  if (!business.modules.includes("happyHour")) return [];
+  return (db.happyHours || []).filter((r) => r.businessId === business.id && r.active);
+}
+
 function withCategory(db, p) {
   const cat = db.categories.find((c) => c.id === p.categoryId);
-  return { ...p, categoryName: cat ? cat.name : null };
+  const business = db.businesses.find((b) => b.id === p.businessId);
+  const { price: effectivePrice, happyHour } = priceFor(p, activeRules(db, business));
+  return { ...p, categoryName: cat ? cat.name : null, effectivePrice, happyHour };
 }
 
 function saleSummary(db, s) {
@@ -555,28 +563,8 @@ route("GET", "/api/sales/:id", (ctx) => {
   return ok(saleDetail(ctx.db, s));
 });
 
-route("POST", "/api/sales", (ctx) => {
-  const { business, user } = requireBusiness(ctx);
-  const { items = [], payments = [], discount = 0, customerName = "" } = ctx.body;
-  if (!Array.isArray(items) || items.length === 0) throw httpError(400, "The cart is empty.");
-
-  const lines = items.map((i) => {
-    const p = ctx.db.products.find((x) => x.id === i.productId && x.businessId === business.id && x.active);
-    if (!p) throw httpError(400, "A product in the cart no longer exists.");
-    const qty = Math.floor(num(i.qty));
-    if (qty <= 0) throw httpError(400, `Quantity for ${p.name} must be at least 1.`);
-    if (p.trackStock && qty > p.stockQty) {
-      throw httpError(400, `Only ${p.stockQty} ${p.unit} of ${p.name} left in stock.`);
-    }
-    return { product: p, qty };
-  });
-
-  const subtotal = round2(lines.reduce((a, l) => a + l.product.price * l.qty, 0));
-  const disc = round2(num(discount));
-  if (disc < 0 || disc > subtotal) throw httpError(400, "Discount can't be more than the subtotal.");
-  const tax = round2(((subtotal - disc) * (business.taxRate || 0)) / 100);
-  const total = round2(subtotal - disc + tax);
-
+// Validates payments against a total. Returns { pays, paid, change }.
+function settle(total, payments) {
   const pays = (payments || [])
     .map((p) => ({ method: p.method, amount: round2(num(p.amount)), reference: (p.reference || "").trim() }))
     .filter((p) => p.amount > 0);
@@ -587,9 +575,19 @@ route("POST", "/api/sales", (ctx) => {
   const change = round2(paid - total);
   const cashPaid = pays.filter((p) => p.method === "CASH").reduce((a, p) => a + p.amount, 0);
   if (change > 0 && change > cashPaid) throw httpError(400, "Only cash payments can be more than the total.");
+  return { pays, paid, change };
+}
+
+// lines: [{ productId, name, unitPrice, unitCost, qty }]
+function createSale(ctx, { business, user, lines, discount, payments, customerName, tabId = null }) {
+  const subtotal = round2(lines.reduce((a, l) => a + l.unitPrice * l.qty, 0));
+  const disc = round2(num(discount));
+  if (disc < 0 || disc > subtotal) throw httpError(400, "Discount can't be more than the subtotal.");
+  const tax = round2(((subtotal - disc) * (business.taxRate || 0)) / 100);
+  const total = round2(subtotal - disc + tax);
+  const { pays, paid, change } = settle(total, payments);
 
   business.receiptCounter += 1;
-  const now = new Date().toISOString();
   const sale = {
     id: uid(),
     businessId: business.id,
@@ -602,30 +600,66 @@ route("POST", "/api/sales", (ctx) => {
     amountPaid: paid,
     change,
     status: "COMPLETED",
-    customerName: String(customerName).trim(),
-    items: lines.map((l) => ({
-      id: uid(),
-      productId: l.product.id,
-      name: l.product.name,
-      unitPrice: l.product.price,
-      unitCost: l.product.cost,
-      qty: l.qty,
-      lineTotal: round2(l.product.price * l.qty),
-    })),
+    customerName: String(customerName || "").trim(),
+    tabId,
+    items: lines.map((l) => ({ id: uid(), ...l, lineTotal: round2(l.unitPrice * l.qty) })),
     payments: pays.map((p) => ({ id: uid(), ...p })),
-    createdAt: now,
+    createdAt: new Date().toISOString(),
     refundedAt: null,
   };
   ctx.db.sales.push(sale);
-  lines.forEach((l) => {
-    if (l.product.trackStock) {
-      l.product.stockQty -= l.qty;
-      ctx.db.movements.push({
-        id: uid(), businessId: business.id, productId: l.product.id, userId: user.id, type: "SALE",
-        qty: -l.qty, supplierId: null, note: `Receipt #${sale.receiptNo}`, createdAt: now,
-      });
-    }
+  return sale;
+}
+
+function takeStock(ctx, { business, user, product, qty, note }) {
+  if (!product.trackStock) return;
+  if (qty > product.stockQty) {
+    throw httpError(400, product.stockQty <= 0 ? `${product.name} is out of stock.` : `Only ${product.stockQty} ${product.unit} of ${product.name} left in stock.`);
+  }
+  product.stockQty -= qty;
+  ctx.db.movements.push({
+    id: uid(), businessId: business.id, productId: product.id, userId: user.id, type: "SALE",
+    qty: -qty, supplierId: null, note, createdAt: new Date().toISOString(),
   });
+}
+
+function returnStock(ctx, { business, user, product, qty, note }) {
+  if (!product || !product.trackStock) return;
+  product.stockQty += qty;
+  ctx.db.movements.push({
+    id: uid(), businessId: business.id, productId: product.id, userId: user.id, type: "REFUND",
+    qty, supplierId: null, note, createdAt: new Date().toISOString(),
+  });
+}
+
+route("POST", "/api/sales", (ctx) => {
+  const { business, user } = requireBusiness(ctx);
+  const { items = [], payments = [], discount = 0, customerName = "" } = ctx.body;
+  if (!Array.isArray(items) || items.length === 0) throw httpError(400, "The cart is empty.");
+  const rules = activeRules(ctx.db, business);
+
+  const lines = items.map((i) => {
+    const p = ctx.db.products.find((x) => x.id === i.productId && x.businessId === business.id && x.active);
+    if (!p) throw httpError(400, "A product in the cart no longer exists.");
+    const qty = Math.floor(num(i.qty));
+    if (qty <= 0) throw httpError(400, `Quantity for ${p.name} must be at least 1.`);
+    if (p.trackStock && qty > p.stockQty) {
+      throw httpError(400, `Only ${p.stockQty} ${p.unit} of ${p.name} left in stock.`);
+    }
+    return { product: p, qty };
+  });
+
+  const sale = createSale(ctx, {
+    business, user, discount, payments, customerName,
+    lines: lines.map((l) => ({
+      productId: l.product.id,
+      name: l.product.name,
+      unitPrice: priceFor(l.product, rules).price,
+      unitCost: l.product.cost,
+      qty: l.qty,
+    })),
+  });
+  lines.forEach((l) => takeStock(ctx, { business, user, product: l.product, qty: l.qty, note: `Receipt #${sale.receiptNo}` }));
   return ok(saleDetail(ctx.db, sale), "Sale completed.");
 });
 
@@ -808,6 +842,237 @@ route("GET", "/api/reports/summary", (ctx) => {
   });
 });
 
+// ---------- happy hour ----------
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function readRule(db, businessId, body, existing = {}) {
+  const r = { ...existing };
+  if (body.name !== undefined) r.name = String(body.name).trim();
+  if (body.percentOff !== undefined) r.percentOff = round2(num(body.percentOff, -1));
+  if (body.days !== undefined) r.days = [...new Set((Array.isArray(body.days) ? body.days : []).map(Number))].filter((d) => d >= 0 && d <= 6).sort();
+  if (body.startTime !== undefined) r.startTime = String(body.startTime);
+  if (body.endTime !== undefined) r.endTime = String(body.endTime);
+  if (body.categoryIds !== undefined) {
+    r.categoryIds = (Array.isArray(body.categoryIds) ? body.categoryIds : []).filter((id) =>
+      db.categories.some((c) => c.id === id && c.businessId === businessId),
+    );
+  }
+  if (body.active !== undefined) r.active = Boolean(body.active);
+  if (!r.name) throw httpError(400, "Give the happy hour a name.");
+  if (!(r.percentOff > 0 && r.percentOff < 100)) throw httpError(400, "Discount must be between 1% and 99%.");
+  if (!r.days?.length) throw httpError(400, "Pick at least one day.");
+  if (!TIME_RE.test(r.startTime) || !TIME_RE.test(r.endTime)) throw httpError(400, "Times must look like 17:00.");
+  return r;
+}
+
+const ruleRow = (db, r) => ({
+  ...r,
+  activeNow: isRuleActive(r),
+  categoryNames: r.categoryIds.map((id) => db.categories.find((c) => c.id === id)?.name).filter(Boolean),
+});
+
+route("GET", "/api/happy-hours", (ctx) => {
+  const { business } = requireBusiness(ctx);
+  requireModule(business, "happyHour");
+  return ok(
+    ctx.db.happyHours
+      .filter((r) => r.businessId === business.id)
+      .sort((a, b) => a.startTime.localeCompare(b.startTime))
+      .map((r) => ruleRow(ctx.db, r)),
+  );
+});
+
+route("POST", "/api/happy-hours", (ctx) => {
+  const { business } = requireBusiness(ctx, ["OWNER", "MANAGER"]);
+  requireModule(business, "happyHour");
+  const r = readRule(ctx.db, business.id, ctx.body, {
+    id: uid(), businessId: business.id, categoryIds: [], active: true, createdAt: new Date().toISOString(),
+  });
+  ctx.db.happyHours.push(r);
+  return ok(ruleRow(ctx.db, r), "Happy hour saved.");
+});
+
+route("PATCH", "/api/happy-hours/:id", (ctx) => {
+  const { business } = requireBusiness(ctx, ["OWNER", "MANAGER"]);
+  requireModule(business, "happyHour");
+  const idx = ctx.db.happyHours.findIndex((r) => r.id === ctx.params.id && r.businessId === business.id);
+  if (idx === -1) throw httpError(404, "Happy hour not found.");
+  ctx.db.happyHours[idx] = readRule(ctx.db, business.id, ctx.body, ctx.db.happyHours[idx]);
+  return ok(ruleRow(ctx.db, ctx.db.happyHours[idx]), "Happy hour updated.");
+});
+
+route("DELETE", "/api/happy-hours/:id", (ctx) => {
+  const { business } = requireBusiness(ctx, ["OWNER", "MANAGER"]);
+  requireModule(business, "happyHour");
+  const idx = ctx.db.happyHours.findIndex((r) => r.id === ctx.params.id && r.businessId === business.id);
+  if (idx === -1) throw httpError(404, "Happy hour not found.");
+  ctx.db.happyHours.splice(idx, 1);
+  return ok(null, "Happy hour deleted.");
+});
+
+// ---------- tabs ----------
+const CASHIER_EDIT_MINUTES = 10;
+
+const tabTotal = (t) => round2(t.items.reduce((a, i) => a + i.unitPrice * i.qty, 0));
+const userName = (db, id) => db.users.find((u) => u.id === id)?.fullName || "Unknown";
+
+function tabSummary(db, t) {
+  const sale = t.saleId ? db.sales.find((s) => s.id === t.saleId) : null;
+  return {
+    id: t.id,
+    name: t.name,
+    note: t.note,
+    status: t.status,
+    openedAt: t.openedAt,
+    closedAt: t.closedAt,
+    openedByName: userName(db, t.openedById),
+    closedByName: t.closedById ? userName(db, t.closedById) : null,
+    itemCount: t.items.reduce((a, i) => a + i.qty, 0),
+    total: tabTotal(t),
+    saleId: t.saleId,
+    receiptNo: sale ? sale.receiptNo : null,
+  };
+}
+
+function tabDetail(db, t) {
+  return {
+    ...tabSummary(db, t),
+    items: t.items.map((i) => ({ ...i, lineTotal: round2(i.unitPrice * i.qty), addedByName: userName(db, i.addedById) })),
+  };
+}
+
+function findTab(ctx, business, { open } = {}) {
+  const t = ctx.db.tabs.find((x) => x.id === ctx.params.id && x.businessId === business.id);
+  if (!t) throw httpError(404, "Tab not found.");
+  if (open && t.status !== "OPEN") throw httpError(400, "This tab is already closed.");
+  return t;
+}
+
+route("GET", "/api/tabs", (ctx) => {
+  const { business } = requireBusiness(ctx);
+  requireModule(business, "tabs");
+  const status = ["OPEN", "CLOSED", "VOID"].includes(ctx.query.status) ? ctx.query.status : "OPEN";
+  return ok(
+    ctx.db.tabs
+      .filter((t) => t.businessId === business.id && t.status === status)
+      .sort((a, b) => (status === "OPEN" ? new Date(a.openedAt) - new Date(b.openedAt) : new Date(b.closedAt) - new Date(a.closedAt)))
+      .slice(0, 200)
+      .map((t) => tabSummary(ctx.db, t)),
+  );
+});
+
+route("POST", "/api/tabs", (ctx) => {
+  const { business, user } = requireBusiness(ctx);
+  requireModule(business, "tabs");
+  const name = String(ctx.body.name || "").trim();
+  if (!name) throw httpError(400, "Give the tab a name, like a table number or the customer's name.");
+  if (ctx.db.tabs.some((t) => t.businessId === business.id && t.status === "OPEN" && t.name.toLowerCase() === name.toLowerCase())) {
+    throw httpError(409, `A tab called "${name}" is already open.`);
+  }
+  const t = {
+    id: uid(), businessId: business.id, name, note: String(ctx.body.note || "").trim(), status: "OPEN",
+    openedById: user.id, closedById: null, saleId: null, items: [], openedAt: new Date().toISOString(), closedAt: null,
+  };
+  ctx.db.tabs.push(t);
+  return ok(tabDetail(ctx.db, t), `Tab "${name}" opened.`);
+});
+
+route("GET", "/api/tabs/:id", (ctx) => {
+  const { business } = requireBusiness(ctx);
+  requireModule(business, "tabs");
+  return ok(tabDetail(ctx.db, findTab(ctx, business)));
+});
+
+route("POST", "/api/tabs/:id/items", (ctx) => {
+  const { business, user } = requireBusiness(ctx);
+  requireModule(business, "tabs");
+  const t = findTab(ctx, business, { open: true });
+  const p = ctx.db.products.find((x) => x.id === ctx.body.productId && x.businessId === business.id && x.active);
+  if (!p) throw httpError(400, "That product doesn't exist.");
+  const qty = Math.floor(num(ctx.body.qty, 1));
+  if (qty <= 0) throw httpError(400, "Quantity must be at least 1.");
+  const { price, happyHour } = priceFor(p, activeRules(ctx.db, business));
+  takeStock(ctx, { business, user, product: p, qty, note: `Tab: ${t.name}` });
+  const now = new Date().toISOString();
+  const same = t.items.find((i) => i.productId === p.id && i.unitPrice === price && i.addedById === user.id);
+  if (same) {
+    same.qty += qty;
+    same.lastAddedAt = now;
+  } else {
+    t.items.push({
+      id: uid(), productId: p.id, name: p.name, unitPrice: price, qty,
+      priceNote: happyHour ? `${happyHour.name} −${happyHour.percentOff}%` : "",
+      addedById: user.id, createdAt: now, lastAddedAt: now,
+    });
+  }
+  return ok(tabDetail(ctx.db, t), `${p.name} added to ${t.name}.`);
+});
+
+route("PATCH", "/api/tabs/:id/items/:itemId", (ctx) => {
+  const { business, user, role } = requireBusiness(ctx);
+  requireModule(business, "tabs");
+  const t = findTab(ctx, business, { open: true });
+  const item = t.items.find((i) => i.id === ctx.params.itemId);
+  if (!item) throw httpError(404, "That item isn't on this tab.");
+  const qty = Math.floor(num(ctx.body.qty, -1));
+  if (qty < 0) throw httpError(400, "Quantity can't be negative.");
+  const p = ctx.db.products.find((x) => x.id === item.productId);
+  const diff = qty - item.qty;
+  if (diff > 0) {
+    if (!p || !p.active) throw httpError(400, "That product is no longer sold.");
+    takeStock(ctx, { business, user, product: p, qty: diff, note: `Tab: ${t.name}` });
+  } else if (diff < 0) {
+    if (role === "CASHIER") {
+      const fresh = Date.now() - new Date(item.lastAddedAt).getTime() <= CASHIER_EDIT_MINUTES * 60000;
+      if (item.addedById !== user.id || !fresh) {
+        throw httpError(403, `Only a manager can remove items added more than ${CASHIER_EDIT_MINUTES} minutes ago or by someone else.`);
+      }
+    }
+    returnStock(ctx, { business, user, product: p, qty: -diff, note: `Removed from tab: ${t.name}` });
+  }
+  if (qty === 0) t.items = t.items.filter((i) => i.id !== item.id);
+  else item.qty = qty;
+  return ok(tabDetail(ctx.db, t), qty === 0 ? `${item.name} removed.` : "Tab updated.");
+});
+
+route("POST", "/api/tabs/:id/close", (ctx) => {
+  const { business, user } = requireBusiness(ctx);
+  requireModule(business, "tabs");
+  const t = findTab(ctx, business, { open: true });
+  if (t.items.length === 0) throw httpError(400, "This tab is empty. Void it instead.");
+  const merged = {};
+  t.items.forEach((i) => {
+    const key = `${i.productId}|${i.unitPrice}`;
+    const p = ctx.db.products.find((x) => x.id === i.productId);
+    merged[key] = merged[key] || { productId: i.productId, name: i.name, unitPrice: i.unitPrice, unitCost: p?.cost || 0, qty: 0 };
+    merged[key].qty += i.qty;
+  });
+  const sale = createSale(ctx, {
+    business, user, lines: Object.values(merged), discount: ctx.body.discount, payments: ctx.body.payments,
+    customerName: t.name, tabId: t.id,
+  });
+  t.status = "CLOSED";
+  t.closedAt = sale.createdAt;
+  t.closedById = user.id;
+  t.saleId = sale.id;
+  return ok({ tab: tabSummary(ctx.db, t), sale: saleDetail(ctx.db, sale) }, `Tab "${t.name}" closed.`);
+});
+
+route("POST", "/api/tabs/:id/void", (ctx) => {
+  const { business, user } = requireBusiness(ctx, ["OWNER", "MANAGER"]);
+  requireModule(business, "tabs");
+  const t = findTab(ctx, business, { open: true });
+  t.items.forEach((i) => {
+    const p = ctx.db.products.find((x) => x.id === i.productId);
+    returnStock(ctx, { business, user, product: p, qty: i.qty, note: `Voided tab: ${t.name}` });
+  });
+  t.status = "VOID";
+  t.closedAt = new Date().toISOString();
+  t.closedById = user.id;
+  t.note = [t.note, String(ctx.body.reason || "").trim()].filter(Boolean).join(" · ");
+  return ok(tabSummary(ctx.db, t), `Tab "${t.name}" voided and stock returned.`);
+});
+
 // dashboard
 route("GET", "/api/dashboard", (ctx) => {
   const { business, user, role } = requireBusiness(ctx);
@@ -840,6 +1105,13 @@ route("GET", "/api/dashboard", (ctx) => {
     recommendations: recs.filter((r) => r.status !== "ok").slice(0, 6),
     alertCount: recs.filter((r) => r.status !== "ok").length,
     productCount: ctx.db.products.filter((p) => p.businessId === business.id && p.active).length,
+    openTabs: business.modules.includes("tabs")
+      ? (() => {
+          const open = ctx.db.tabs.filter((t) => t.businessId === business.id && t.status === "OPEN");
+          return { count: open.length, total: round2(open.reduce((a, t) => a + tabTotal(t), 0)) };
+        })()
+      : null,
+    happyHourNow: activeRules(ctx.db, business).filter((r) => isRuleActive(r)).map((r) => ({ name: r.name, percentOff: r.percentOff, startTime: r.startTime, endTime: r.endTime })),
     setup: role === "OWNER" ? { completed: business.setupCompleted, checklist: setupChecklist(ctx.db, business) } : null,
   });
 });

@@ -18,11 +18,13 @@ const emptyDb = () => ({
   suppliers: [],
   movements: [],
   sales: [],
+  tabs: [],
+  happyHours: [],
 });
 
 export function loadDb() {
   const raw = localStorage.getItem(DB_KEY);
-  if (raw) return JSON.parse(raw);
+  if (raw) return { ...emptyDb(), ...JSON.parse(raw) }; // older saves lack newer tables
   const db = seed(emptyDb());
   saveDb(db);
   return db;
@@ -159,5 +161,60 @@ function seed(db) {
     }
   }
   db.businesses[0].receiptCounter = counter;
+  seedLounge(db, userId, cashierId);
   return db;
+}
+
+// Second demo business for the same owner: a bar with happy hour and open tabs.
+function seedLounge(db, ownerId, staffId) {
+  const now = new Date().toISOString();
+  const businessId = uid();
+  db.businesses.push({
+    id: businessId, name: "Demo Lounge", type: "CLUB", currency: "KES", taxRate: 0, phone: "0700000001",
+    address: "Westlands, Nairobi", receiptFooter: "Cheers! Drink responsibly.",
+    modules: ["sales", "products", "inventory", "suppliers", "staff", "reports", "tabs", "happyHour"],
+    setupStep: "done", setupCompleted: true, receiptCounter: 0, ownerId, createdAt: now,
+  });
+  db.memberships.push(
+    { id: uid(), userId: ownerId, businessId, role: "OWNER", active: true, createdAt: now },
+    { id: uid(), userId: staffId, businessId, role: "CASHIER", active: true, createdAt: now },
+  );
+  const cats = {};
+  ["Beer", "Spirits", "Soft drinks"].forEach((name) => {
+    cats[name] = uid();
+    db.categories.push({ id: cats[name], businessId, name, createdAt: now });
+  });
+  const drinks = [
+    ["Tusker Lager 500ml", "Beer", 300, 190, 96, 24, "bottle"],
+    ["Guinness 500ml", "Beer", 350, 230, 48, 24, "bottle"],
+    ["White Cap 500ml", "Beer", 300, 190, 60, 24, "bottle"],
+    ["Jameson (tot)", "Spirits", 400, 180, 70, 20, "tot"],
+    ["Gilbey's Gin (tot)", "Spirits", 250, 90, 80, 20, "tot"],
+    ["Coca-Cola 300ml", "Soft drinks", 100, 45, 40, 12, "bottle"],
+    ["Water 500ml", "Soft drinks", 80, 30, 36, 12, "bottle"],
+  ];
+  const ids = drinks.map(([name, cat, price, cost, stockQty, reorderLevel, unit]) => {
+    const id = uid();
+    db.products.push({ id, businessId, categoryId: cats[cat], name, sku: "", barcode: "", price, cost, stockQty, reorderLevel, unit, trackStock: true, active: true, createdAt: now });
+    return id;
+  });
+  db.happyHours.push({
+    id: uid(), businessId, name: "Happy hour", percentOff: 20, days: [1, 2, 3, 4, 5], startTime: "17:00", endTime: "19:00",
+    categoryIds: [cats.Beer], active: true, createdAt: now,
+  });
+  const openedAt = new Date(Date.now() - 45 * 60000).toISOString();
+  // drinks on the open tab have already been poured
+  [[0, 3], [3, 2]].forEach(([idx, qty]) => {
+    const p = db.products.find((x) => x.id === ids[idx]);
+    p.stockQty -= qty;
+    db.movements.push({ id: uid(), businessId, productId: p.id, userId: staffId, type: "SALE", qty: -qty, supplierId: null, note: "Tab: Table 4", createdAt: openedAt });
+  });
+  db.tabs.push({
+    id: uid(), businessId, name: "Table 4", note: "", status: "OPEN", openedById: staffId, closedById: null, saleId: null,
+    openedAt, closedAt: null,
+    items: [
+      { id: uid(), productId: ids[0], name: drinks[0][0], unitPrice: 300, qty: 3, priceNote: "", addedById: staffId, createdAt: openedAt, lastAddedAt: openedAt },
+      { id: uid(), productId: ids[3], name: drinks[3][0], unitPrice: 400, qty: 2, priceNote: "", addedById: staffId, createdAt: openedAt, lastAddedAt: openedAt },
+    ],
+  });
 }
