@@ -10,8 +10,8 @@ export const MODULES = {
   reports: { label: "Reports", description: "Revenue, best sellers, payment methods.", core: true },
   tabs: { label: "Open tabs", description: "Run a customer's bill through the night and close it later." },
   happyHour: { label: "Happy hour pricing", description: "Automatic discounts on set days and times." },
-  tables: { label: "Tables", description: "Floor plan and orders per table.", comingSoon: true, phase: 3 },
-  kitchen: { label: "Kitchen orders", description: "Send orders to the kitchen screen.", comingSoon: true, phase: 3 },
+  tables: { label: "Tables & orders", description: "Floor plan, orders per table or takeaway, split bills." },
+  kitchen: { label: "Kitchen screen", description: "Orders go to a kitchen display that marks dishes ready.", requires: "tables" },
   rooms: { label: "Rooms", description: "Room list, rates and status.", comingSoon: true, phase: 4 },
   bookings: { label: "Bookings", description: "Reservations, check-in and check-out.", comingSoon: true, phase: 4 },
 };
@@ -41,8 +41,8 @@ export const BUSINESS_TYPES = {
     label: "Restaurant / Café",
     icon: "utensils",
     tagline: "Restaurants, cafés, fast food, eateries.",
-    modules: [...CORE],
-    extraModules: ["tables", "kitchen"],
+    modules: [...CORE, "tables", "kitchen"],
+    extraModules: ["happyHour"],
     categories: ["Starters", "Mains", "Desserts", "Drinks"],
     units: ["plate", "pcs", "cup", "glass"],
   },
@@ -65,6 +65,7 @@ export const SETUP_STEPS = [
   { key: "modules", label: "Modules" },
   { key: "categories", label: "Categories" },
   { key: "products", label: "First products" },
+  { key: "tables", label: "Tables", module: "tables" },
   { key: "happyHour", label: "Happy hour", module: "happyHour" },
   { key: "staff", label: "Staff", module: "staff" },
   { key: "done", label: "Done" },
@@ -82,6 +83,12 @@ export const PAYMENT_METHODS = {
   CASH: "Cash",
   MPESA: "M-Pesa",
   CARD: "Card",
+};
+
+// A module whose `requires` module is off can't be switched on.
+export const missingRequirement = (key, selected) => {
+  const need = MODULES[key]?.requires;
+  return need && !selected.has(need) ? MODULES[need].label : null;
 };
 
 export const typeInfo = (type) => BUSINESS_TYPES[type] || BUSINESS_TYPES.SHOP;

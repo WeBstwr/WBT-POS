@@ -4,7 +4,7 @@ import Icon from "../../../components/Icon/Icon.jsx";
 import useBusinessStore from "../../../store/businessStore.js";
 import { api } from "../../../utils/api.js";
 import { toast } from "../../../store/toastStore.js";
-import { CURRENCIES, MODULES, typeInfo } from "../../../config/businessTypes.js";
+import { CURRENCIES, MODULES, missingRequirement, typeInfo } from "../../../config/businessTypes.js";
 import { useMock } from "../../../utils/config.js";
 import { clearLocalSession } from "../../../utils/session.js";
 
@@ -74,11 +74,13 @@ export default function Settings() {
             <div className="module-list" style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
               {[...type.modules, ...type.extraModules].map((k) => {
                 const m = MODULES[k];
-                const locked = m.required || m.comingSoon;
+                const missing = missingRequirement(k, modules);
+                const locked = m.required || m.comingSoon || Boolean(missing);
                 return (
                   <label key={k} className="row" style={{ padding: "1.2rem 1.4rem", border: "1px solid var(--border)", borderRadius: "var(--radius)", alignItems: "flex-start", background: locked ? "var(--surface-2)" : undefined, cursor: locked ? "default" : "pointer" }}>
-                    <input type="checkbox" style={{ marginTop: "0.3rem", width: "1.8rem", height: "1.8rem", accentColor: "var(--primary)" }} checked={m.required || (!m.comingSoon && modules.has(k))} disabled={locked} onChange={() => toggle(k)} />
+                    <input type="checkbox" style={{ marginTop: "0.3rem", width: "1.8rem", height: "1.8rem", accentColor: "var(--primary)" }} checked={m.required || (!m.comingSoon && !missing && modules.has(k))} disabled={locked} onChange={() => toggle(k)} />
                     <span style={{ flex: 1 }}><strong>{m.label}</strong><br /><span className="muted small">{m.description}</span></span>
+                    {missing && <span className="badge">Needs {missing}</span>}
                     {m.required && <span className="badge">Always on</span>}
                     {m.comingSoon && <span className="badge badge-warning">Coming in phase {m.phase}</span>}
                   </label>
@@ -86,7 +88,7 @@ export default function Settings() {
               })}
             </div>
           </div>
-          <div className="modal-foot"><button className="btn btn-primary" disabled={busy} onClick={() => save({ modules: [...modules] })}>Save modules</button></div>
+          <div className="modal-foot"><button className="btn btn-primary" disabled={busy} onClick={() => save({ modules: [...modules].filter((k) => !missingRequirement(k, modules)) })}>Save modules</button></div>
         </div>
 
         {useMock && (

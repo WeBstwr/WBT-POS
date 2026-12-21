@@ -7,8 +7,9 @@ import { api } from "../../../utils/api.js";
 import { useAsync } from "../../../utils/useAsync.js";
 import { money } from "../../../utils/format.js";
 import { RuleForm, daysLabel, hoursLabel } from "../../App/HappyHour/HappyHour.jsx";
+import { AddTablesForm } from "../../App/Tables/Tables.jsx";
 import { toast } from "../../../store/toastStore.js";
-import { CURRENCIES, MODULES, SETUP_STEPS, typeInfo } from "../../../config/businessTypes.js";
+import { CURRENCIES, MODULES, SETUP_STEPS, missingRequirement, typeInfo } from "../../../config/businessTypes.js";
 import "../onboarding.css";
 
 export default function Setup() {
@@ -74,6 +75,7 @@ export default function Setup() {
             {current === "modules" && <ModulesStep {...props} />}
             {current === "categories" && <CategoriesStep {...props} />}
             {current === "products" && <ProductsStep {...props} />}
+            {current === "tables" && <TablesStep {...props} />}
             {current === "happyHour" && <HappyHourStep {...props} />}
             {current === "staff" && <StaffStep {...props} />}
             {current === "done" && <DoneStep {...props} finish={finish} />}
@@ -204,7 +206,7 @@ function ModulesStep({ business, next, back, updateBusiness }) {
     });
   const submit = async () => {
     setBusy(true);
-    const ok = await saveBusiness({ modules: [...selected] }, updateBusiness);
+    const ok = await saveBusiness({ modules: [...selected].filter((k) => !missingRequirement(k, selected)) }, updateBusiness);
     setBusy(false);
     if (ok) next();
   };
@@ -218,12 +220,13 @@ function ModulesStep({ business, next, back, updateBusiness }) {
       <div className="module-list">
         {keys.map((k) => {
           const m = MODULES[k];
-          const locked = m.required || m.comingSoon;
+          const missing = missingRequirement(k, selected);
+          const locked = m.required || m.comingSoon || Boolean(missing);
           return (
             <label key={k} className={`module-row ${locked ? "disabled" : ""}`}>
               <input
                 type="checkbox"
-                checked={m.required || (!m.comingSoon && selected.has(k))}
+                checked={m.required || (!m.comingSoon && !missing && selected.has(k))}
                 disabled={locked}
                 onChange={() => toggle(k)}
               />
@@ -232,6 +235,7 @@ function ModulesStep({ business, next, back, updateBusiness }) {
                 <small>{m.description}</small>
               </span>
               {m.required && <span className="badge">Always on</span>}
+              {missing && <span className="badge">Needs {missing}</span>}
               {m.comingSoon && <span className="badge badge-warning">Coming in phase {m.phase}</span>}
             </label>
           );
@@ -395,6 +399,35 @@ function ProductsStep({ business, next, back }) {
         <button type="button" className="btn btn-ghost" onClick={back}><Icon name="arrowLeft" /> Back</button>
         <button type="button" className="btn btn-primary" onClick={next}>
           {products?.length ? "Continue" : "Skip for now"} <Icon name="arrowRight" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function TablesStep({ next, back }) {
+  const { data: tables, reload } = useAsync(() => api("/api/tables"), []);
+  return (
+    <div>
+      <h2>Your tables</h2>
+      <p className="lead">
+        Add the tables on your floor so waiters can open an order per table. Group them by area if you have a
+        terrace or upstairs. Takeaway orders don't need a table.
+      </p>
+      <AddTablesForm existing={tables || []} onAdded={reload} />
+      {tables?.length > 0 && (
+        <div className="added-list">
+          {tables.map((t) => (
+            <span key={t.id} className="badge badge-primary" style={{ fontSize: "1.3rem", padding: "0.4rem 1.2rem" }}>
+              {t.name} · {t.seats} seats{t.area ? ` · ${t.area}` : ""}
+            </span>
+          ))}
+        </div>
+      )}
+      <div className="wizard-actions">
+        <button type="button" className="btn btn-ghost" onClick={back}><Icon name="arrowLeft" /> Back</button>
+        <button type="button" className="btn btn-primary" onClick={next}>
+          {tables?.length ? "Continue" : "Skip for now"} <Icon name="arrowRight" />
         </button>
       </div>
     </div>
