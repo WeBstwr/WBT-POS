@@ -1,0 +1,73 @@
+.landing { max-width: 120rem; margin: 0 auto; padding: 0 3.2rem; }
+.landing-nav { display: flex; align-items: center; justify-content: space-between; padding: 2.4rem 0; }
+
+.hero {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr;
+  gap: 4.8rem;
+  align-items: center;
+  padding: 4.8rem 0 6.4rem;
+}
+.hero-copy { display: flex; flex-direction: column; gap: 2.4rem; align-items: flex-start; }
+.hero h1 { font-size: 5.2rem; letter-spacing: -0.02em; line-height: 1.08; }
+.hero h1 span { color: var(--primary); }
+.hero p { font-size: 1.8rem; color: var(--muted); max-width: 56rem; }
+
+.hero-card { padding: 2rem; transform: rotate(1.5deg); box-shadow: var(--shadow-lg); }
+.hero-card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.2rem; }
+.hero-card-head strong { font-family: var(--font-head); font-size: 1.7rem; }
+.hero-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 1.2rem 0;
+  border-top: 1px solid var(--border);
+}
+.hero-row strong { display: block; }
+.hero-row small { color: var(--muted); }
+
+.types { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.6rem; margin-bottom: 6.4rem; }
+.type-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 2rem;
+  border-radius: var(--radius);
+  background: var(--ink);
+  color: #fff;
+}
+.type-tile svg { width: 2.8rem; height: 2.8rem; color: var(--accent); margin-bottom: 0.6rem; }
+.type-tile strong { font-family: var(--font-head); font-size: 1.7rem; }
+.type-tile small { color: #b5c0d6; font-size: 1.3rem; }
+
+.features { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2.4rem; margin-bottom: 6.4rem; }
+.feature h3 { margin: 1.2rem 0 0.6rem; }
+.feature p { color: var(--muted); }
+.feature-icon {
+  display: grid;
+  place-items: center;
+  width: 4.4rem;
+  height: 4.4rem;
+  border-radius: var(--radius);
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.feature-icon svg { width: 2.2rem; height: 2.2rem; }
+
+.landing-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 2.4rem 0;
+  border-top: 1px solid var(--border);
+}
+
+@media (max-width: 960px) {
+  .hero { grid-template-columns: 1fr; }
+  .hero h1 { font-size: 3.8rem; }
+  .types, .features { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 560px) {
+  .landing { padding: 0 1.6rem; }
+  .types, .features { grid-template-columns: 1fr; }
+}
