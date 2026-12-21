@@ -1,0 +1,86 @@
+// Single source of truth for business types and modules.
+// The server keeps a mirror of this in server/utils/businessTypes.js.
+
+export const MODULES = {
+  sales: { label: "Sales & register", description: "Sell, take payments, print receipts.", core: true, required: true },
+  products: { label: "Products", description: "Your catalogue, prices and categories.", core: true, required: true },
+  inventory: { label: "Inventory", description: "Stock levels, restocking and low-stock alerts.", core: true },
+  suppliers: { label: "Suppliers", description: "Who you buy from, linked to restocks.", core: true },
+  staff: { label: "Staff accounts", description: "Logins for managers and cashiers.", core: true },
+  reports: { label: "Reports", description: "Revenue, best sellers, payment methods.", core: true },
+  tabs: { label: "Open tabs", description: "Run a customer's bill and close it later.", comingSoon: true, phase: 2 },
+  happyHour: { label: "Happy hour pricing", description: "Time-based price changes.", comingSoon: true, phase: 2 },
+  tables: { label: "Tables", description: "Floor plan and orders per table.", comingSoon: true, phase: 3 },
+  kitchen: { label: "Kitchen orders", description: "Send orders to the kitchen screen.", comingSoon: true, phase: 3 },
+  rooms: { label: "Rooms", description: "Room list, rates and status.", comingSoon: true, phase: 4 },
+  bookings: { label: "Bookings", description: "Reservations, check-in and check-out.", comingSoon: true, phase: 4 },
+};
+
+const CORE = ["sales", "products", "inventory", "suppliers", "staff", "reports"];
+
+export const BUSINESS_TYPES = {
+  SHOP: {
+    label: "Shop / Retail",
+    icon: "store",
+    tagline: "Supermarkets, minimarts, hardware, boutiques, pharmacies.",
+    modules: [...CORE],
+    extraModules: [],
+    categories: ["Groceries", "Beverages", "Household", "Personal care", "Snacks"],
+    units: ["pcs", "kg", "litre", "pack"],
+  },
+  CLUB: {
+    label: "Club / Bar",
+    icon: "glass",
+    tagline: "Bars, lounges, night clubs, pubs.",
+    modules: [...CORE],
+    extraModules: ["tabs", "happyHour"],
+    categories: ["Beer", "Spirits", "Wine", "Soft drinks", "Snacks"],
+    units: ["bottle", "tot", "glass", "pcs"],
+  },
+  RESTAURANT: {
+    label: "Restaurant / Café",
+    icon: "utensils",
+    tagline: "Restaurants, cafés, fast food, eateries.",
+    modules: [...CORE],
+    extraModules: ["tables", "kitchen"],
+    categories: ["Starters", "Mains", "Desserts", "Drinks"],
+    units: ["plate", "pcs", "cup", "glass"],
+  },
+  HOTEL: {
+    label: "Hotel / Lodging",
+    icon: "bed",
+    tagline: "Hotels, guest houses, Airbnbs, lodges.",
+    modules: [...CORE],
+    extraModules: ["rooms", "bookings"],
+    categories: ["Restaurant", "Bar", "Laundry", "Room service"],
+    units: ["pcs", "night", "plate", "bottle"],
+  },
+};
+
+export const CURRENCIES = ["KES", "UGX", "TZS", "RWF", "USD", "EUR", "GBP", "NGN", "ZAR"];
+
+export const SETUP_STEPS = [
+  { key: "details", label: "Business details" },
+  { key: "money", label: "Currency & tax" },
+  { key: "modules", label: "Modules" },
+  { key: "categories", label: "Categories" },
+  { key: "products", label: "First products" },
+  { key: "staff", label: "Staff" },
+  { key: "done", label: "Done" },
+];
+
+export const ROLES = {
+  OWNER: "Owner",
+  MANAGER: "Manager",
+  CASHIER: "Cashier",
+};
+
+export const PAYMENT_METHODS = {
+  CASH: "Cash",
+  MPESA: "M-Pesa",
+  CARD: "Card",
+};
+
+export const typeInfo = (type) => BUSINESS_TYPES[type] || BUSINESS_TYPES.SHOP;
+export const hasModule = (business, key) =>
+  Boolean(business?.modules?.includes(key)) || Boolean(MODULES[key]?.required);
