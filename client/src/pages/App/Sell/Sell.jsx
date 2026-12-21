@@ -213,7 +213,7 @@ export function Totals({ subtotal, discount, tax, total, itemCount, taxRate, cur
   );
 }
 
-export function ReceiptModal({ sale, currency, onClose }) {
+export function ReceiptModal({ sale, currency, onClose, doneLabel = "New sale" }) {
   return (
     <Modal
       title="Sale complete"
@@ -222,7 +222,7 @@ export function ReceiptModal({ sale, currency, onClose }) {
       footer={
         <>
           <button className="btn" onClick={() => window.print()}><Icon name="print" /> Print</button>
-          <button className="btn btn-primary" onClick={onClose} autoFocus>New sale</button>
+          <button className="btn btn-primary" onClick={onClose} autoFocus>{doneLabel}</button>
         </>
       }
     >

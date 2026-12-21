@@ -9,8 +9,13 @@ const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 
 // Payment screen shared by the register and tab closing.
 // submit(payments) must return an api() result; onDone gets res.data.
-export default function CheckoutModal({ total, currency, submit, onClose, onDone, title = "Take payment" }) {
-  const [payments, setPayments] = useState([{ method: "CASH", amount: total.toFixed(2), reference: "" }]);
+// initialPayments lets a caller pre-split the bill (e.g. evenly between guests).
+export default function CheckoutModal({
+  total, currency, submit, onClose, onDone, title = "Take payment", initialPayments, maxRows = 3, backLabel = "Back to cart",
+}) {
+  const [payments, setPayments] = useState(
+    () => initialPayments || [{ method: "CASH", amount: total.toFixed(2), reference: "" }],
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -35,7 +40,7 @@ export default function CheckoutModal({ total, currency, submit, onClose, onDone
   const complete = async () => {
     setError("");
     setBusy(true);
-    const res = await submit(payments.map((p) => ({ ...p, amount: Number(p.amount) || 0 })));
+    const res = await submit(payments.map((p) => ({ method: p.method, amount: Number(p.amount) || 0, reference: p.reference })));
     setBusy(false);
     if (!res.success) return setError(res.message);
     onDone(res.data);
@@ -47,7 +52,7 @@ export default function CheckoutModal({ total, currency, submit, onClose, onDone
       onClose={onClose}
       footer={
         <>
-          <button className="btn" onClick={onClose}>Back to cart</button>
+          <button className="btn" onClick={onClose}>{backLabel}</button>
           <button className="btn btn-primary btn-lg" onClick={complete} disabled={!canComplete}>
             {busy ? "Saving..." : "Complete sale"}
           </button>
@@ -62,6 +67,7 @@ export default function CheckoutModal({ total, currency, submit, onClose, onDone
 
         {payments.map((p, i) => (
           <div className="pay-row" key={i}>
+            {p.label && <strong className="small">{p.label}</strong>}
             <div className="pay-methods" role="radiogroup" aria-label="Payment method">
               {Object.entries(PAYMENT_METHODS).map(([k, label]) => (
                 <button
@@ -105,7 +111,7 @@ export default function CheckoutModal({ total, currency, submit, onClose, onDone
           </div>
         ))}
 
-        <button type="button" className="btn btn-ghost btn-sm" onClick={addSplit} disabled={payments.length >= 3}>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={addSplit} disabled={payments.length >= maxRows}>
           <Icon name="plus" /> Split payment
         </button>
 
