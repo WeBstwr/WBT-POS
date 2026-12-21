@@ -125,10 +125,10 @@ export default function Rooms() {
                     {r.housekeeping === "DIRTY" && <button className="btn btn-sm" onClick={() => setHousekeeping(r, "CLEAN")}><Icon name="check" /> Mark clean</button>}
                     {r.housekeeping === "OUT_OF_ORDER" && <button className="btn btn-sm" onClick={() => setHousekeeping(r, "CLEAN")}>Back in service</button>}
                     {r.housekeeping === "CLEAN" && !r.occupant && canManage && (
-                      <button className="btn btn-ghost btn-sm" onClick={() => setHousekeeping(r, "OUT_OF_ORDER")}>Out of order</button>
+                      <button className="btn btn-ghost btn-sm" onClick={() => setHousekeeping(r, "OUT_OF_ORDER")}>Mark out of order</button>
                     )}
                     {r.housekeeping === "CLEAN" && r.occupant && (
-                      <button className="btn btn-ghost btn-sm" onClick={() => setHousekeeping(r, "DIRTY")}>Needs cleaning</button>
+                      <button className="btn btn-ghost btn-sm" onClick={() => setHousekeeping(r, "DIRTY")}>Mark for cleaning</button>
                     )}
                   </div>
                 </div>
