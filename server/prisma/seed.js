@@ -23,6 +23,8 @@ async function main() {
   else await seedMart(owner, cashier);
   if (await has("Demo Lounge")) console.log("Demo Lounge already present, skipping.");
   else await seedLounge(owner, cashier);
+  if (await has("Demo Bistro")) console.log("Demo Bistro already present, skipping.");
+  else await seedBistro(owner, cashier);
 }
 
 async function seedMart(owner, cashier) {
@@ -221,6 +223,103 @@ async function seedLounge(owner, cashier) {
     },
   });
   console.log(`Seeded Demo Lounge with ${products.length} drinks, a happy hour and an open tab.`);
+}
+
+// A restaurant with tables on two floors, a kitchen, and two orders in progress.
+async function seedBistro(owner, cashier) {
+  const now = Date.now();
+  const ago = (mins) => new Date(now - mins * 60000);
+  const business = await prisma.business.create({
+    data: {
+      name: "Demo Bistro",
+      type: "RESTAURANT",
+      phone: "0700000002",
+      address: "Kilimani, Nairobi",
+      receiptFooter: "Thank you for dining with us!",
+      modules: ["sales", "products", "inventory", "suppliers", "staff", "reports", "tables", "kitchen"],
+      setupStep: "done",
+      setupCompleted: true,
+      orderCounter: 2,
+      ownerId: owner.id,
+      memberships: {
+        create: [
+          { userId: owner.id, role: "OWNER" },
+          { userId: cashier.id, role: "CASHIER" },
+        ],
+      },
+    },
+  });
+  const bid = business.id;
+  const cats = {};
+  for (const name of ["Starters", "Mains", "Desserts", "Drinks"]) {
+    cats[name] = (await prisma.category.create({ data: { businessId: bid, name } })).id;
+  }
+  // Dishes are cooked to order, so only drinks track stock.
+  const menu = [
+    ["Samosa (3 pcs)", "Starters", 250, 90, false, "plate"],
+    ["Chicken wings", "Starters", 550, 230, false, "plate"],
+    ["Nyama choma (500g)", "Mains", 1200, 600, false, "plate"],
+    ["Tilapia & ugali", "Mains", 950, 420, false, "plate"],
+    ["Beef burger & fries", "Mains", 850, 380, false, "plate"],
+    ["Vegetable curry", "Mains", 700, 250, false, "plate"],
+    ["Chocolate cake", "Desserts", 400, 150, false, "pcs"],
+    ["Passion juice", "Drinks", 250, 80, true, "glass"],
+    ["Soda 300ml", "Drinks", 100, 45, true, "pcs"],
+    ["Water 500ml", "Drinks", 80, 30, true, "pcs"],
+  ];
+  const products = [];
+  for (const [name, cat, price, cost, trackStock, unit] of menu) {
+    products.push(
+      await prisma.product.create({
+        data: {
+          businessId: bid, categoryId: cats[cat], name, price, cost, unit, trackStock,
+          stockQty: trackStock ? 40 : 0, reorderLevel: trackStock ? 10 : 0,
+        },
+      }),
+    );
+  }
+  const tables = {};
+  for (const [name, seats, area] of [["T1", 2, "Inside"], ["T2", 4, "Inside"], ["T3", 4, "Inside"], ["T4", 6, "Inside"], ["T5", 2, "Terrace"], ["T6", 4, "Terrace"], ["T7", 8, "Terrace"]]) {
+    tables[name] = (await prisma.diningTable.create({ data: { businessId: bid, name, seats, area } })).id;
+  }
+
+  // [product index, qty, status, round, sent minutes ago, note]
+  const item = async (idx, qty, status, round, mins, note = "") => {
+    const p = products[idx];
+    if (p.trackStock) {
+      await prisma.product.update({ where: { id: p.id }, data: { stockQty: { decrement: qty } } });
+      await prisma.stockMovement.create({
+        data: { businessId: bid, productId: p.id, userId: cashier.id, type: "SALE", qty: -qty, note: "Order seed", createdAt: ago(mins) },
+      });
+    }
+    return {
+      productId: p.id, name: p.name, unitPrice: p.price, qty, note, status, round, addedById: cashier.id,
+      createdAt: ago(mins), sentAt: ago(mins),
+      readyAt: status === "READY" || status === "SERVED" ? ago(mins - 8) : null,
+      servedAt: status === "SERVED" ? ago(mins - 10) : null,
+    };
+  };
+  // T2: drinks served, mains cooking. T6: starters ready at the pass.
+  await prisma.order.create({
+    data: {
+      businessId: bid, number: 1, tableId: tables.T2, label: "T2", guests: 3, openedById: cashier.id, openedAt: ago(35),
+      items: {
+        create: [
+          await item(7, 2, "SERVED", 1, 32),
+          await item(8, 1, "SERVED", 1, 32),
+          await item(2, 1, "COOKING", 2, 12),
+          await item(3, 2, "COOKING", 2, 12, "One without chilli"),
+        ],
+      },
+    },
+  });
+  await prisma.order.create({
+    data: {
+      businessId: bid, number: 2, tableId: tables.T6, label: "T6", guests: 2, note: "Birthday", openedById: cashier.id, openedAt: ago(15),
+      items: { create: [await item(1, 1, "READY", 1, 13), await item(0, 1, "READY", 1, 13)] },
+    },
+  });
+  console.log(`Seeded Demo Bistro with ${products.length} menu items, ${Object.keys(tables).length} tables and two orders in progress.`);
 }
 
 main()
