@@ -2,6 +2,17 @@ import prisma from "../utils/prisma.js";
 import { handle, ok, round2, startOfDay } from "../utils/http.js";
 import { SALE_INCLUDE, saleSummary } from "../utils/serialize.js";
 import { buildRecommendations } from "../utils/recommendations.js";
+import { isRuleActive, loadRules } from "../utils/pricing.js";
+
+async function openTabs(business) {
+  if (!business.modules.includes("tabs")) return null;
+  const items = await prisma.tabItem.findMany({
+    where: { tab: { businessId: business.id, status: "OPEN" } },
+    select: { unitPrice: true, qty: true },
+  });
+  const count = await prisma.tab.count({ where: { businessId: business.id, status: "OPEN" } });
+  return { count, total: round2(items.reduce((a, i) => a + Number(i.unitPrice) * i.qty, 0)) };
+}
 
 async function setupChecklist(business) {
   const bid = business.id;
@@ -38,6 +49,7 @@ export const overview = handle(async (req, res) => {
   const recs =
     req.role === "CASHIER" || !business.modules.includes("inventory") ? [] : await buildRecommendations(business.id);
   const alerts = recs.filter((r) => r.status !== "ok");
+  const rules = await loadRules(prisma, business);
 
   ok(res, {
     today: {
@@ -51,6 +63,10 @@ export const overview = handle(async (req, res) => {
     recommendations: alerts.slice(0, 6),
     alertCount: alerts.length,
     productCount,
+    openTabs: await openTabs(business),
+    happyHourNow: rules
+      .filter((r) => isRuleActive(r))
+      .map((r) => ({ name: r.name, percentOff: r.percentOff, startTime: r.startTime, endTime: r.endTime })),
     setup: req.role === "OWNER" ? { completed: business.setupCompleted, checklist: await setupChecklist(business) } : null,
   });
 });

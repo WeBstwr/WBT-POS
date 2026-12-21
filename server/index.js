@@ -12,6 +12,8 @@ import salesRouter from "./routes/sales.routes.js";
 import staffRouter from "./routes/staff.routes.js";
 import reportsRouter from "./routes/reports.routes.js";
 import dashboardRouter from "./routes/dashboard.routes.js";
+import tabsRouter from "./routes/tabs.routes.js";
+import happyHoursRouter from "./routes/happyHours.routes.js";
 import errorHandler from "./middlewares/errorHandler.js";
 
 config();
@@ -44,6 +46,8 @@ app.use("/api/sales", salesRouter);
 app.use("/api/staff", staffRouter);
 app.use("/api/reports", reportsRouter);
 app.use("/api/dashboard", dashboardRouter);
+app.use("/api/tabs", tabsRouter);
+app.use("/api/happy-hours", happyHoursRouter);
 
 app.use("/api", (req, res) => res.status(404).json({ success: false, message: `No route for ${req.method} ${req.originalUrl}` }));
 app.use(errorHandler);
