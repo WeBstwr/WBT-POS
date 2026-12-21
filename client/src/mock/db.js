@@ -20,6 +20,8 @@ const emptyDb = () => ({
   sales: [],
   tabs: [],
   happyHours: [],
+  diningTables: [],
+  orders: [],
 });
 
 export function loadDb() {
@@ -162,6 +164,7 @@ function seed(db) {
   }
   db.businesses[0].receiptCounter = counter;
   seedLounge(db, userId, cashierId);
+  seedBistro(db, userId, cashierId);
   return db;
 }
 
@@ -217,4 +220,81 @@ function seedLounge(db, ownerId, staffId) {
       { id: uid(), productId: ids[3], name: drinks[3][0], unitPrice: 400, qty: 2, priceNote: "", addedById: staffId, createdAt: openedAt, lastAddedAt: openedAt },
     ],
   });
+}
+
+// Third demo business: a restaurant with tables, a kitchen and orders in progress.
+function seedBistro(db, ownerId, staffId) {
+  const now = Date.now();
+  const iso = (minsAgo) => new Date(now - minsAgo * 60000).toISOString();
+  const businessId = uid();
+  db.businesses.push({
+    id: businessId, name: "Demo Bistro", type: "RESTAURANT", currency: "KES", taxRate: 0, phone: "0700000002",
+    address: "Kilimani, Nairobi", receiptFooter: "Thank you for dining with us!",
+    modules: ["sales", "products", "inventory", "suppliers", "staff", "reports", "tables", "kitchen"],
+    setupStep: "done", setupCompleted: true, receiptCounter: 0, orderCounter: 2, ownerId, createdAt: iso(0),
+  });
+  db.memberships.push(
+    { id: uid(), userId: ownerId, businessId, role: "OWNER", active: true, createdAt: iso(0) },
+    { id: uid(), userId: staffId, businessId, role: "CASHIER", active: true, createdAt: iso(0) },
+  );
+  const cats = {};
+  ["Starters", "Mains", "Desserts", "Drinks"].forEach((name) => {
+    cats[name] = uid();
+    db.categories.push({ id: cats[name], businessId, name, createdAt: iso(0) });
+  });
+  // Dishes are cooked to order, so only drinks track stock.
+  const menu = [
+    ["Samosa (3 pcs)", "Starters", 250, 90, false, "plate"],
+    ["Chicken wings", "Starters", 550, 230, false, "plate"],
+    ["Nyama choma (500g)", "Mains", 1200, 600, false, "plate"],
+    ["Tilapia & ugali", "Mains", 950, 420, false, "plate"],
+    ["Beef burger & fries", "Mains", 850, 380, false, "plate"],
+    ["Vegetable curry", "Mains", 700, 250, false, "plate"],
+    ["Chocolate cake", "Desserts", 400, 150, false, "pcs"],
+    ["Passion juice", "Drinks", 250, 80, true, "glass"],
+    ["Soda 300ml", "Drinks", 100, 45, true, "pcs"],
+    ["Water 500ml", "Drinks", 80, 30, true, "pcs"],
+  ];
+  const ids = menu.map(([name, cat, price, cost, trackStock, unit]) => {
+    const id = uid();
+    db.products.push({
+      id, businessId, categoryId: cats[cat], name, sku: "", barcode: "", price, cost,
+      stockQty: trackStock ? 40 : 0, reorderLevel: trackStock ? 10 : 0, unit, trackStock, active: true, createdAt: iso(0),
+    });
+    return id;
+  });
+  const tableIds = {};
+  [["T1", 2, "Inside"], ["T2", 4, "Inside"], ["T3", 4, "Inside"], ["T4", 6, "Inside"], ["T5", 2, "Terrace"], ["T6", 4, "Terrace"], ["T7", 8, "Terrace"]]
+    .forEach(([name, seats, area]) => {
+      tableIds[name] = uid();
+      db.diningTables.push({ id: tableIds[name], businessId, name, seats, area, createdAt: iso(0) });
+    });
+
+  const item = (idx, qty, status, round, minsAgo, note = "") => {
+    const [name, , price, , trackStock] = menu[idx];
+    if (trackStock) {
+      const p = db.products.find((x) => x.id === ids[idx]);
+      p.stockQty -= qty;
+      db.movements.push({ id: uid(), businessId, productId: p.id, userId: staffId, type: "SALE", qty: -qty, supplierId: null, note: "Order seed", createdAt: iso(minsAgo) });
+    }
+    return {
+      id: uid(), productId: ids[idx], name, unitPrice: price, qty, paidQty: 0, note, priceNote: "", status, round,
+      addedById: staffId, createdAt: iso(minsAgo), sentAt: iso(minsAgo),
+      readyAt: status === "READY" || status === "SERVED" ? iso(minsAgo - 8) : null,
+      servedAt: status === "SERVED" ? iso(minsAgo - 10) : null,
+    };
+  };
+  // T2: drinks served, mains cooking. T6: starters ready to go out.
+  db.orders.push(
+    {
+      id: uid(), businessId, number: 1, tableId: tableIds.T2, label: "T2", guests: 3, note: "", status: "OPEN",
+      openedById: staffId, closedById: null, openedAt: iso(35), closedAt: null,
+      items: [item(7, 2, "SERVED", 1, 32), item(8, 1, "SERVED", 1, 32), item(2, 1, "COOKING", 2, 12), item(3, 2, "COOKING", 2, 12, "One without chilli")],
+    },
+    {
+      id: uid(), businessId, number: 2, tableId: tableIds.T6, label: "T6", guests: 2, note: "Birthday", status: "OPEN",
+      openedById: staffId, closedById: null, openedAt: iso(15), closedAt: null,
+      items: [item(1, 1, "READY", 1, 13), item(0, 1, "READY", 1, 13)],
+    },
+  );
 }

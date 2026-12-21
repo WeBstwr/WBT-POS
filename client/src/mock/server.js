@@ -20,7 +20,7 @@ const httpError = (status, message) => new HttpError(status, message);
 // ---------- helpers ----------
 const publicUser = (u) => ({ id: u.id, fullName: u.fullName, email: u.email, phone: u.phone });
 const publicBusiness = (b) => {
-  const { receiptCounter, ...rest } = b;
+  const { receiptCounter, orderCounter, ...rest } = b;
   return rest;
 };
 
@@ -259,6 +259,7 @@ route("POST", "/api/businesses", (ctx) => {
     setupStep: "details",
     setupCompleted: false,
     receiptCounter: 0,
+    orderCounter: 0,
     ownerId: user.id,
     createdAt: new Date().toISOString(),
   };
@@ -289,7 +290,9 @@ route("PATCH", "/api/businesses/current", (ctx) => {
     business.taxRate = rate;
   }
   if (Array.isArray(b.modules)) {
-    const allowed = b.modules.filter((m) => MODULES[m] && !MODULES[m].comingSoon);
+    const allowed = b.modules.filter(
+      (m) => MODULES[m] && !MODULES[m].comingSoon && (!MODULES[m].requires || b.modules.includes(MODULES[m].requires)),
+    );
     const required = Object.keys(MODULES).filter((k) => MODULES[k].required);
     business.modules = [...new Set([...required, ...allowed])];
   }
@@ -579,7 +582,7 @@ function settle(total, payments) {
 }
 
 // lines: [{ productId, name, unitPrice, unitCost, qty }]
-function createSale(ctx, { business, user, lines, discount, payments, customerName, tabId = null }) {
+function createSale(ctx, { business, user, lines, discount, payments, customerName, tabId = null, orderId = null }) {
   const subtotal = round2(lines.reduce((a, l) => a + l.unitPrice * l.qty, 0));
   const disc = round2(num(discount));
   if (disc < 0 || disc > subtotal) throw httpError(400, "Discount can't be more than the subtotal.");
@@ -602,6 +605,7 @@ function createSale(ctx, { business, user, lines, discount, payments, customerNa
     status: "COMPLETED",
     customerName: String(customerName || "").trim(),
     tabId,
+    orderId,
     items: lines.map((l) => ({ id: uid(), ...l, lineTotal: round2(l.unitPrice * l.qty) })),
     payments: pays.map((p) => ({ id: uid(), ...p })),
     createdAt: new Date().toISOString(),
@@ -1073,6 +1077,391 @@ route("POST", "/api/tabs/:id/void", (ctx) => {
   return ok(tabSummary(ctx.db, t), `Tab "${t.name}" voided and stock returned.`);
 });
 
+
+// ---------- tables & orders (restaurant) ----------
+const MGMT = ["OWNER", "MANAGER"];
+const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
+const itemValue = (i) => round2(i.unitPrice * i.qty);
+
+function orderSummary(db, o) {
+  const count = (status) => o.items.filter((i) => i.status === status).reduce((a, i) => a + i.qty, 0);
+  const total = round2(o.items.reduce((a, i) => a + itemValue(i), 0));
+  const paid = round2(o.items.reduce((a, i) => a + i.unitPrice * i.paidQty, 0));
+  return {
+    id: o.id,
+    number: o.number,
+    tableId: o.tableId,
+    label: o.label,
+    guests: o.guests,
+    note: o.note,
+    status: o.status,
+    openedAt: o.openedAt,
+    closedAt: o.closedAt,
+    waiterName: userName(db, o.openedById),
+    closedByName: o.closedById ? userName(db, o.closedById) : null,
+    itemCount: o.items.reduce((a, i) => a + i.qty, 0),
+    total,
+    paid,
+    due: round2(total - paid),
+    pendingCount: count("PENDING"),
+    cookingCount: count("COOKING"),
+    readyCount: count("READY"),
+  };
+}
+
+function orderDetail(db, o) {
+  return {
+    ...orderSummary(db, o),
+    items: o.items.map((i) => ({ ...i, lineTotal: itemValue(i), addedByName: userName(db, i.addedById) })),
+    receipts: db.sales
+      .filter((s) => s.orderId === o.id)
+      .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt))
+      .map((s) => ({ id: s.id, receiptNo: s.receiptNo, total: s.total, status: s.status, createdAt: s.createdAt })),
+  };
+}
+
+function findOrder(ctx, business, id = ctx.params.id) {
+  const o = ctx.db.orders.find((x) => x.id === id && x.businessId === business.id);
+  if (!o) throw httpError(404, "Order not found.");
+  if (o.status !== "OPEN") throw httpError(400, "This order is already closed.");
+  return o;
+}
+
+// An order closes by itself once every item on it is paid.
+function closeIfSettled(o, user) {
+  if (o.items.length > 0 && o.items.every((i) => i.paidQty >= i.qty)) {
+    o.status = "CLOSED";
+    o.closedAt = new Date().toISOString();
+    o.closedById = user.id;
+  }
+}
+
+function tableBody(body, existing = {}) {
+  const name = body.name !== undefined ? String(body.name).trim() : existing.name;
+  if (!name) throw httpError(400, "Give the table a name, like T1 or Table 1.");
+  const seats = body.seats !== undefined ? Math.floor(num(body.seats, 0)) : existing.seats ?? 4;
+  if (seats < 1 || seats > 50) throw httpError(400, "Seats must be between 1 and 50.");
+  const area = body.area !== undefined ? String(body.area).trim() : existing.area || "";
+  return { name, seats, area };
+}
+
+function assertTableName(db, business, name, exceptId) {
+  if (db.diningTables.some((t) => t.businessId === business.id && t.id !== exceptId && t.name.toLowerCase() === name.toLowerCase())) {
+    throw httpError(409, `There is already a table called "${name}".`);
+  }
+}
+
+const openOrderOn = (db, tableId) => db.orders.find((o) => o.tableId === tableId && o.status === "OPEN");
+
+route("GET", "/api/tables", (ctx) => {
+  const { business } = requireBusiness(ctx);
+  requireModule(business, "tables");
+  return ok(
+    ctx.db.diningTables
+      .filter((t) => t.businessId === business.id)
+      .sort(byName)
+      .map((t) => {
+        const o = openOrderOn(ctx.db, t.id);
+        return { ...t, order: o ? orderSummary(ctx.db, o) : null };
+      }),
+  );
+});
+
+route("POST", "/api/tables", (ctx) => {
+  const { business } = requireBusiness(ctx, MGMT);
+  requireModule(business, "tables");
+  const data = tableBody(ctx.body);
+  assertTableName(ctx.db, business, data.name);
+  const t = { id: uid(), businessId: business.id, ...data, createdAt: new Date().toISOString() };
+  ctx.db.diningTables.push(t);
+  return ok({ ...t, order: null }, `${t.name} added.`);
+});
+
+route("PATCH", "/api/tables/:id", (ctx) => {
+  const { business } = requireBusiness(ctx, MGMT);
+  requireModule(business, "tables");
+  const t = ctx.db.diningTables.find((x) => x.id === ctx.params.id && x.businessId === business.id);
+  if (!t) throw httpError(404, "Table not found.");
+  const data = tableBody(ctx.body, t);
+  assertTableName(ctx.db, business, data.name, t.id);
+  Object.assign(t, data);
+  const o = openOrderOn(ctx.db, t.id);
+  if (o) o.label = t.name;
+  return ok({ ...t, order: o ? orderSummary(ctx.db, o) : null }, "Table saved.");
+});
+
+route("DELETE", "/api/tables/:id", (ctx) => {
+  const { business } = requireBusiness(ctx, MGMT);
+  requireModule(business, "tables");
+  const t = ctx.db.diningTables.find((x) => x.id === ctx.params.id && x.businessId === business.id);
+  if (!t) throw httpError(404, "Table not found.");
+  if (openOrderOn(ctx.db, t.id)) throw httpError(400, `${t.name} has an open order. Close or move it first.`);
+  ctx.db.diningTables = ctx.db.diningTables.filter((x) => x.id !== t.id);
+  ctx.db.orders.forEach((o) => {
+    if (o.tableId === t.id) o.tableId = null;
+  });
+  return ok(null, `${t.name} removed.`);
+});
+
+route("GET", "/api/orders", (ctx) => {
+  const { business } = requireBusiness(ctx);
+  requireModule(business, "tables");
+  const status = ["OPEN", "CLOSED", "VOID"].includes(ctx.query.status) ? ctx.query.status : "OPEN";
+  return ok(
+    ctx.db.orders
+      .filter((o) => o.businessId === business.id && o.status === status)
+      .sort((a, b) => (status === "OPEN" ? new Date(a.openedAt) - new Date(b.openedAt) : new Date(b.closedAt) - new Date(a.closedAt)))
+      .slice(0, 200)
+      .map((o) => orderSummary(ctx.db, o)),
+  );
+});
+
+route("POST", "/api/orders", (ctx) => {
+  const { business, user } = requireBusiness(ctx);
+  requireModule(business, "tables");
+  const guests = Math.floor(num(ctx.body.guests, 1));
+  if (guests < 1 || guests > 100) throw httpError(400, "Guests must be between 1 and 100.");
+  let table = null;
+  if (ctx.body.tableId) {
+    table = ctx.db.diningTables.find((t) => t.id === ctx.body.tableId && t.businessId === business.id);
+    if (!table) throw httpError(400, "That table doesn't exist.");
+    if (openOrderOn(ctx.db, table.id)) throw httpError(409, `${table.name} already has an open order.`);
+  }
+  business.orderCounter = (business.orderCounter || 0) + 1;
+  const number = business.orderCounter;
+  const o = {
+    id: uid(), businessId: business.id, number, tableId: table ? table.id : null,
+    label: table ? table.name : String(ctx.body.label || "").trim() || `Takeaway #${number}`,
+    guests, note: String(ctx.body.note || "").trim(), status: "OPEN",
+    openedById: user.id, closedById: null, openedAt: new Date().toISOString(), closedAt: null, items: [],
+  };
+  ctx.db.orders.push(o);
+  return ok(orderDetail(ctx.db, o), `Order #${number} opened for ${o.label}.`);
+});
+
+route("GET", "/api/orders/:id", (ctx) => {
+  const { business } = requireBusiness(ctx);
+  requireModule(business, "tables");
+  const o = ctx.db.orders.find((x) => x.id === ctx.params.id && x.businessId === business.id);
+  if (!o) throw httpError(404, "Order not found.");
+  return ok(orderDetail(ctx.db, o));
+});
+
+route("PATCH", "/api/orders/:id", (ctx) => {
+  const { business } = requireBusiness(ctx);
+  requireModule(business, "tables");
+  const o = findOrder(ctx, business);
+  const b = ctx.body;
+  if (b.guests !== undefined) {
+    const guests = Math.floor(num(b.guests, 0));
+    if (guests < 1 || guests > 100) throw httpError(400, "Guests must be between 1 and 100.");
+    o.guests = guests;
+  }
+  if (b.note !== undefined) o.note = String(b.note).trim();
+  let message = "Order updated.";
+  if (b.tableId && b.tableId !== o.tableId) {
+    const table = ctx.db.diningTables.find((t) => t.id === b.tableId && t.businessId === business.id);
+    if (!table) throw httpError(400, "That table doesn't exist.");
+    if (openOrderOn(ctx.db, table.id)) throw httpError(409, `${table.name} already has an open order.`);
+    message = `Moved from ${o.label} to ${table.name}.`;
+    o.tableId = table.id;
+    o.label = table.name;
+  }
+  return ok(orderDetail(ctx.db, o), message);
+});
+
+// Items wait as PENDING until "send"; stock leaves when they are sent.
+route("POST", "/api/orders/:id/items", (ctx) => {
+  const { business, user } = requireBusiness(ctx);
+  requireModule(business, "tables");
+  const o = findOrder(ctx, business);
+  const p = ctx.db.products.find((x) => x.id === ctx.body.productId && x.businessId === business.id && x.active);
+  if (!p) throw httpError(400, "That product doesn't exist.");
+  const qty = Math.floor(num(ctx.body.qty, 1));
+  if (qty <= 0) throw httpError(400, "Quantity must be at least 1.");
+  const note = String(ctx.body.note || "").trim();
+  const { price, happyHour } = priceFor(p, activeRules(ctx.db, business));
+  const same = o.items.find(
+    (i) => i.status === "PENDING" && i.productId === p.id && i.unitPrice === price && i.note === note && i.addedById === user.id,
+  );
+  if (same) same.qty += qty;
+  else {
+    o.items.push({
+      id: uid(), productId: p.id, name: p.name, unitPrice: price, qty, paidQty: 0, note,
+      priceNote: happyHour ? `${happyHour.name} −${happyHour.percentOff}%` : "",
+      status: "PENDING", round: null, addedById: user.id, createdAt: new Date().toISOString(),
+      sentAt: null, readyAt: null, servedAt: null,
+    });
+  }
+  return ok(orderDetail(ctx.db, o), `${p.name} added.`);
+});
+
+route("PATCH", "/api/orders/:id/items/:itemId", (ctx) => {
+  const { business, user, role } = requireBusiness(ctx);
+  requireModule(business, "tables");
+  const o = findOrder(ctx, business);
+  const item = o.items.find((i) => i.id === ctx.params.itemId);
+  if (!item) throw httpError(404, "That item isn't on this order.");
+  const b = ctx.body;
+  const qty = b.qty === undefined ? item.qty : Math.floor(num(b.qty, -1));
+  if (qty < 0) throw httpError(400, "Quantity can't be negative.");
+
+  if (item.status === "PENDING") {
+    if (b.note !== undefined) item.note = String(b.note).trim();
+    if (qty === 0) o.items = o.items.filter((i) => i.id !== item.id);
+    else item.qty = qty;
+    return ok(orderDetail(ctx.db, o), qty === 0 ? `${item.name} removed.` : "Order updated.");
+  }
+
+  if (b.note !== undefined && String(b.note).trim() !== item.note) throw httpError(400, "This item has gone to the kitchen, so its note can't change.");
+  if (qty > item.qty) throw httpError(400, "This item has gone to the kitchen. Add it again so the kitchen sees the new one.");
+  if (qty === item.qty) return ok(orderDetail(ctx.db, o), "Order updated.");
+  if (!MGMT.includes(role)) throw httpError(403, "Only a manager can remove items that were already sent.");
+  if (qty < item.paidQty) throw httpError(400, `${item.paidQty} of these are already paid.`);
+  const p = ctx.db.products.find((x) => x.id === item.productId);
+  returnStock(ctx, { business, user, product: p, qty: item.qty - qty, note: `Removed from order #${o.number}` });
+  if (qty === 0) o.items = o.items.filter((i) => i.id !== item.id);
+  else item.qty = qty;
+  closeIfSettled(o, user);
+  return ok(orderDetail(ctx.db, o), qty === 0 ? `${item.name} removed.` : "Order updated.");
+});
+
+route("POST", "/api/orders/:id/send", (ctx) => {
+  const { business, user } = requireBusiness(ctx);
+  requireModule(business, "tables");
+  const o = findOrder(ctx, business);
+  const pending = o.items.filter((i) => i.status === "PENDING");
+  if (pending.length === 0) throw httpError(400, "Nothing new to send.");
+  const kitchen = business.modules.includes("kitchen");
+  const round = Math.max(0, ...o.items.map((i) => i.round || 0)) + 1;
+  const now = new Date().toISOString();
+  pending.forEach((i) => {
+    const p = ctx.db.products.find((x) => x.id === i.productId && x.active);
+    if (!p) throw httpError(400, `${i.name} is no longer sold. Remove it first.`);
+    takeStock(ctx, { business, user, product: p, qty: i.qty, note: `Order #${o.number} (${o.label})` });
+    i.status = kitchen ? "COOKING" : "SERVED";
+    i.round = round;
+    i.sentAt = now;
+    if (!kitchen) i.servedAt = now;
+  });
+  const count = pending.reduce((a, i) => a + i.qty, 0);
+  return ok(orderDetail(ctx.db, o), kitchen ? `${count} item(s) sent to the kitchen.` : `${count} item(s) confirmed.`);
+});
+
+// Kitchen and waiters move items along: COOKING -> READY -> SERVED (and back a step by mistake).
+route("POST", "/api/orders/:id/status", (ctx) => {
+  const { business } = requireBusiness(ctx);
+  requireModule(business, "tables");
+  const o = findOrder(ctx, business);
+  const status = ctx.body.status;
+  if (!["COOKING", "READY", "SERVED"].includes(status)) throw httpError(400, "Unknown status.");
+  const ids = Array.isArray(ctx.body.itemIds) ? ctx.body.itemIds : [];
+  const items = o.items.filter((i) => ids.includes(i.id));
+  if (items.length === 0 || items.length !== ids.length) throw httpError(404, "Those items aren't on this order.");
+  if (items.some((i) => i.status === "PENDING")) throw httpError(400, "Send these items to the kitchen first.");
+  const now = new Date().toISOString();
+  items.forEach((i) => {
+    i.status = status;
+    i.readyAt = status === "COOKING" ? null : i.readyAt || now;
+    i.servedAt = status === "SERVED" ? now : null;
+  });
+  const label = { COOKING: "Back to cooking.", READY: "Marked ready.", SERVED: "Marked served." }[status];
+  return ok(orderDetail(ctx.db, o), label);
+});
+
+// Pay the whole bill, or just some items (one guest paying their share).
+route("POST", "/api/orders/:id/pay", (ctx) => {
+  const { business, user } = requireBusiness(ctx);
+  requireModule(business, "tables");
+  const o = findOrder(ctx, business);
+  let picks;
+  if (Array.isArray(ctx.body.items)) {
+    picks = ctx.body.items.map((r) => {
+      const item = o.items.find((i) => i.id === r.id);
+      if (!item) throw httpError(400, "An item you picked isn't on this order.");
+      if (item.status === "PENDING") throw httpError(400, `${item.name} hasn't been sent yet, so it can't be paid.`);
+      const qty = Math.floor(num(r.qty));
+      if (qty < 1 || qty > item.qty - item.paidQty) throw httpError(400, `Only ${item.qty - item.paidQty} of ${item.name} left to pay.`);
+      return { item, qty };
+    });
+    if (new Set(picks.map((p) => p.item.id)).size !== picks.length) throw httpError(400, "Pick each item once.");
+  } else {
+    const pending = o.items.filter((i) => i.status === "PENDING").length;
+    if (pending) throw httpError(400, `Send or remove the ${pending} item(s) not sent yet before taking the full bill.`);
+    picks = o.items.filter((i) => i.qty > i.paidQty).map((item) => ({ item, qty: item.qty - item.paidQty }));
+  }
+  if (picks.length === 0) throw httpError(400, "There is nothing left to pay on this order.");
+
+  const merged = {};
+  picks.forEach(({ item, qty }) => {
+    const key = `${item.productId}|${item.unitPrice}`;
+    const p = ctx.db.products.find((x) => x.id === item.productId);
+    merged[key] = merged[key] || { productId: item.productId, name: item.name, unitPrice: item.unitPrice, unitCost: p?.cost || 0, qty: 0 };
+    merged[key].qty += qty;
+  });
+  const sale = createSale(ctx, {
+    business, user, lines: Object.values(merged), discount: ctx.body.discount, payments: ctx.body.payments,
+    customerName: `${o.label} · order #${o.number}`, orderId: o.id,
+  });
+  picks.forEach(({ item, qty }) => {
+    item.paidQty += qty;
+  });
+  closeIfSettled(o, user);
+  const message = o.status === "CLOSED" ? `Order #${o.number} paid in full.` : `Receipt #${sale.receiptNo} paid. The rest of the bill is still open.`;
+  return ok({ order: orderDetail(ctx.db, o), sale: saleDetail(ctx.db, sale) }, message);
+});
+
+route("POST", "/api/orders/:id/void", (ctx) => {
+  const { business, user } = requireBusiness(ctx, MGMT);
+  requireModule(business, "tables");
+  const o = findOrder(ctx, business);
+  if (o.items.some((i) => i.paidQty > 0)) {
+    throw httpError(400, "Part of this bill is already paid, so it can't be voided. Remove the unpaid items instead.");
+  }
+  o.items.filter((i) => i.status !== "PENDING").forEach((i) => {
+    const p = ctx.db.products.find((x) => x.id === i.productId);
+    returnStock(ctx, { business, user, product: p, qty: i.qty, note: `Voided order #${o.number}` });
+  });
+  o.status = "VOID";
+  o.closedAt = new Date().toISOString();
+  o.closedById = user.id;
+  o.note = [o.note, String(ctx.body.reason || "").trim()].filter(Boolean).join(" · ");
+  return ok(orderSummary(ctx.db, o), `Order #${o.number} voided and stock returned.`);
+});
+
+// The kitchen screen: one ticket per order and send round, oldest first.
+route("GET", "/api/kitchen", (ctx) => {
+  const { business } = requireBusiness(ctx);
+  requireModule(business, "kitchen");
+  const tickets = [];
+  ctx.db.orders
+    .filter((o) => o.businessId === business.id && o.status === "OPEN")
+    .forEach((o) => {
+      const rounds = {};
+      o.items
+        .filter((i) => i.status === "COOKING" || i.status === "READY")
+        .forEach((i) => {
+          rounds[i.round] = rounds[i.round] || [];
+          rounds[i.round].push(i);
+        });
+      Object.entries(rounds).forEach(([round, items]) => {
+        tickets.push({
+          key: `${o.id}:${round}`,
+          orderId: o.id,
+          orderNumber: o.number,
+          label: o.label,
+          guests: o.guests,
+          round: Number(round),
+          sentAt: items.map((i) => i.sentAt).sort()[0],
+          waiterName: userName(ctx.db, o.openedById),
+          ready: items.every((i) => i.status === "READY"),
+          items: items.map((i) => ({ id: i.id, name: i.name, qty: i.qty, note: i.note, status: i.status })),
+        });
+      });
+    });
+  return ok(tickets.sort((a, b) => new Date(a.sentAt) - new Date(b.sentAt)));
+});
+
 // dashboard
 route("GET", "/api/dashboard", (ctx) => {
   const { business, user, role } = requireBusiness(ctx);
@@ -1109,6 +1498,17 @@ route("GET", "/api/dashboard", (ctx) => {
       ? (() => {
           const open = ctx.db.tabs.filter((t) => t.businessId === business.id && t.status === "OPEN");
           return { count: open.length, total: round2(open.reduce((a, t) => a + tabTotal(t), 0)) };
+        })()
+      : null,
+    openOrders: business.modules.includes("tables")
+      ? (() => {
+          const open = ctx.db.orders.filter((o) => o.businessId === business.id && o.status === "OPEN").map((o) => orderSummary(ctx.db, o));
+          return {
+            count: open.length,
+            due: round2(open.reduce((a, o) => a + o.due, 0)),
+            cooking: open.reduce((a, o) => a + o.cookingCount, 0),
+            ready: open.reduce((a, o) => a + o.readyCount, 0),
+          };
         })()
       : null,
     happyHourNow: activeRules(ctx.db, business).filter((r) => isRuleActive(r)).map((r) => ({ name: r.name, percentOff: r.percentOff, startTime: r.startTime, endTime: r.endTime })),
